@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "warehouse-tote-picking"
+version = "0.1.0"
+description = "Segment objects in Amazon warehouse totes and pick them in a simulated cell."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["numpy", "pillow", "pycocotools"]
+
+[project.optional-dependencies]
+perception = ["rfdetr[train]>=1.13", "supervision", "torch", "torchvision"]
+sim = ["mujoco>=4.2"]
+dev = ["pytest", "ruff"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tote_picking"]
+
+[tool.ruff]
+line-length = 110
+src = ["src", "scripts", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
