@@ -38,6 +38,7 @@ if __name__ == "__main__":
     parser.add_argument("--val-pictures", type=int, default=300)
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch", type=int, default=8)
+    parser.add_argument("--accumulate", type=int, default=1, help="batches per weight update")
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--resume", action="store_true")
@@ -60,6 +61,7 @@ if __name__ == "__main__":
         output_dir=str(out),
         epochs=args.epochs,
         batch_size=args.batch,
+        grad_accum_steps=args.accumulate,
         lr=args.lr,
         num_workers=args.workers,
         lr_scheduler="cosine",
