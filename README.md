@@ -9,8 +9,8 @@ picking cell runs in simulation only; nothing here has been tested on a real rob
 
 - [x] ARMBench data checked and prepared
 - [x] One scoring script for all models, next to Amazon's published CNN baseline
-- [x] RF-DETR fine-tuned on 4,000 pictures
-- [ ] RF-DETR fine-tuned on all training pictures
+- [x] RF-DETR Nano and Medium fine-tuned on all training pictures
+- [ ] RF-DETR Medium with larger input pictures (792x960 instead of 432x432), in training
 - [ ] MuJoCo picking cell with an industrial arm: pick, verify, recover, place
 
 ## Setup
@@ -41,46 +41,82 @@ Things to know before using the labels:
 - **Category numbers differ.** Category 1 is the tote in two subsets and the object in the third.
 - **Two pictures share one id** in the training split and again in the validation split. Their labels cannot be told
   apart, so all four pictures are left out.
-- **The splits are not alike.** 30% of the test pictures of mix-object-tote are 1224x1024, but fewer than 1% of the
-  training pictures.
+- **The splits are not alike.** In the original files, 30% of the test pictures of mix-object-tote are 1224x1024, but
+  fewer than 1% of the training pictures.
 
 ## Results
 
-Object masks on the test splits, mAP50 / mAP75 in percent. RF-DETR was fine-tuned on mix-object-tote only.
+RF-DETR Medium, fine-tuned here, scores higher than the Mask R-CNN checkpoint Amazon published with the data, on all
+three test splits. Both went through the same scoring script. RF-DETR never saw the two transfer subsets in training.
 
-| Model | mix-object-tote | zoomed-out-tote | same-object |
-|---|---|---|---|
-| RF-DETR Nano, pretrained on COCO only | 15.1 / 9.3 | 6.4 / 3.3 | 16.6 / 12.8 |
-| Mask R-CNN, checkpoint published by Amazon | 76.5 / 58.4 | 32.1 / 23.3 | 10.1 / 9.1 |
-| RF-DETR Nano, fine-tuned on 4,000 pictures for 5 epochs | 68.6 / 50.2 | 38.8 / 28.3 | 20.9 / 19.0 |
+Object masks on the test splits, mAP50 / mAP75 in percent:
+
+| Model | mix-object-tote | zoomed-out-tote | same-object | Time per picture |
+|---|---|---|---|---|
+| Mask R-CNN, checkpoint published by Amazon | 76.5 / 58.4 | 32.1 / 23.3 | 10.1 / 9.1 | 268 ms |
+| RF-DETR Nano, pretrained on COCO only | 15.1 / 9.3 | 6.4 / 3.3 | 16.6 / 12.8 | 41 ms |
+| RF-DETR Nano, 4,000 pictures | 68.6 / 50.2 | 38.8 / 28.3 | 20.9 / 19.0 | 41 ms |
+| RF-DETR Nano, all pictures | 72.8 / 54.5 | 36.4 / 27.5 | 14.8 / 13.0 | 41 ms |
+| **RF-DETR Medium, all pictures** | **78.9 / 63.3** | **42.4 / 34.3** | **22.6 / 21.5** | 75 ms |
+
+Fine-tuning took 5 epochs on the training split of mix-object-tote. Times are medians over 100 test pictures on an
+Apple M5.
+
+The gap between RF-DETR Medium and Amazon's checkpoint:
+
+| Test split | mAP50 gap | 95% interval | mAP75 gap | mAP50:95 |
+|---|---|---|---|---|
+| mix-object-tote | +2.4 | +2.1 to +2.7 | +4.9 | 59.5 against 55.2 |
+| zoomed-out-tote | +10.3 | +9.1 to +11.4 | +10.9 | 31.5 against 22.2 |
+| same-object | +12.5 | +8.3 to +16.8 | +12.3 | 19.5 against 8.2 |
+
+The interval comes from resampling the test pictures 1,000 times. It covers the choice of pictures, not the luck of
+one training run.
+
+![mAP50 by number of objects in the picture](docs/clutter.png)
+
+![Labels and predictions on one full tote](docs/example.png)
+
+*The first test picture with at least 16 labelled objects, not picked by score. Masks scoring 0.5 or more are drawn.*
 
 How to read this:
 
-- **Amazon's model is still ahead on familiar pictures.** The gap grows with clutter: 94.2 against 93.1 mAP50 with up to
-  5 objects, 68.0 against 55.8 with more than 25.
-- **RF-DETR is ahead on both transfer subsets** and needs 43 ms per picture on an Apple M5, against 218 ms.
-- **First run, one seed.** It uses 13% of the training pictures and the smallest model.
+- **Fuller totes are harder for every model.** From 1-5 objects to more than 25, RF-DETR Medium drops from 95.8 to 69.4
+  mAP50 and Amazon's model from 94.2 to 68.0. The lead is smallest in the fullest totes.
+- **The smallest RF-DETR is not enough.** Nano stays 3.7 points behind Amazon's model on familiar pictures.
+- **More pictures of one kind can hurt on another.** Going from 4,000 to all pictures raised Nano on mix-object-tote and
+  lowered it on both transfer subsets.
+- **Identical objects are still unsolved.** With 6 to 10 of them in a picture (76 pictures), RF-DETR Medium reaches 7.2
+  mAP50. The pretrained Nano reaches 30.0.
+- **Totes in the other warehouse.** RF-DETR Medium finds them with 93.2 mAP50. Amazon's checkpoint scores 0: its tote
+  masks also cover the equipment around the tote.
+- **The speed gap depends on the hardware.** On an NVIDIA A10 it is 35 ms for RF-DETR Medium against 46 ms.
+
+Limits:
+
+- **One training run per model.** Another random seed would shift the scores.
+- **A newer model against an older one.** RF-DETR starts from more recent pretraining, and how Amazon trained its
+  checkpoint is not known here. The comparison says which model finds objects better, not why.
 - **Not the paper's scores.** Amazon's checkpoint is a torchvision Mask R-CNN; the paper describes another
-  implementation, and its scoring may differ. All rows above went through the same script here.
+  implementation, and its scoring may differ.
 - **COCO has no "object" class.** For the pretrained model, anything it recognises counts as an object.
-- **Identical objects are still unsolved.** With 6 to 10 of them in a picture (76 pictures), fine-tuning lowered mAP50
-  from 30.0 to 4.8.
-- **Totes in the other warehouse.** The fine-tuned model reaches 97.9 mAP50 on them. Amazon's checkpoint scores 0: its
-  tote masks also cover the equipment around the tote.
 
-Scores by number of objects per picture are in [results/segmentation.json](results/segmentation.json).
+All scores, also by number of objects per picture, are in [results/segmentation.json](results/segmentation.json).
 
-The run took 2 h 13 min on a 32 GB Mac (Apple M5) that was also busy with other work. On the same Mac with nothing else
-running, training holds 5.5 pictures per second: about 1.6 hours per epoch on all 30,991 pictures, estimated from two
-timing runs of 392 updates each.
+### Reproduce
 
 ```bash
-.venv/bin/python scripts/train_segmentation.py nano-4k --pictures 4000 --epochs 5 --batch 4 --accumulate 2
-.venv/bin/python scripts/evaluate_segmentation.py rfdetr rfdetr-nano-4k mix-object-tote \
-    --checkpoint runs/nano-4k/checkpoint_best_total.pth
 .venv/bin/python scripts/fetch_data.py baseline   # Amazon's checkpoint
+.venv/bin/python scripts/train_segmentation.py medium-full --size medium --pictures 0 --epochs 5 --batch 8 --accumulate 1
 .venv/bin/python scripts/evaluate_segmentation.py maskrcnn maskrcnn-amazon mix-object-tote
+.venv/bin/python scripts/evaluate_segmentation.py rfdetr rfdetr-medium-full mix-object-tote --size medium \
+    --checkpoint runs/medium-full/checkpoint_best_total.pth
+.venv/bin/python scripts/compare_models.py rfdetr-medium-full maskrcnn-amazon mix-object-tote
 ```
+
+RF-DETR Medium trained for 2 h 32 min on a rented NVIDIA A10, using up to 18.7 GB of its memory, for about $4 with
+[scripts/train_on_modal.py](scripts/train_on_modal.py). Nano trained on a 32 GB Mac (Apple M5) in 12 hours, while the
+Mac was also doing other work.
 
 ## Related work
 
@@ -94,6 +130,9 @@ Scores on the mix-object-tote test split as reported by the authors, in percent:
 | [RoboLLM](https://arxiv.org/abs/2310.10221), 2023 | BEiT-3 base | 82 | 67 |
 | [RISE](https://arxiv.org/abs/2407.01302), 2024 | Swin-L | 86.4 | 77.5 |
 
+These cannot be compared directly with the scores above, because the scoring may differ. Several of these models report
+more than RF-DETR Medium reaches here.
+
 On the transfer subsets, the published mAP50 is 25 and 11 for Mask R-CNN, and 57 and 15 for RoboLLM
 (zoomed-out-tote, same-object).
 
@@ -102,6 +141,6 @@ On the transfer subsets, the published mAP50 is 25 and 11 for Mask R-CNN, and 57
 - Pictures and labels: [ARMBench](http://armbench.com), Amazon.com, Inc.,
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from
   [Hugging Face](https://huggingface.co/datasets/amazon/armbench-segmentation). They are resized here and not
-  redistributed. Mitash et al., "ARMBench: An object-centric benchmark dataset for robotic manipulation", 2023.
+  redistributed, except the picture in `docs/example.png`, which has outlines drawn on it. Mitash et al., "ARMBench: An object-centric benchmark dataset for robotic manipulation", 2023.
 - [RF-DETR](https://github.com/roboflow/rf-detr), Apache 2.0. Robinson et al., "RF-DETR: Neural Architecture Search for
   Real-Time Detection Transformers", ICLR 2026.
