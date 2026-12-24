@@ -26,12 +26,14 @@ def pick_device() -> str:
 class RFDETRSegmenter:
     """RF-DETR, either as pretrained on COCO (`checkpoint=None`) or fine-tuned."""
 
-    def __init__(self, size: str, checkpoint: Path | None = None):
+    def __init__(self, size: str, checkpoint: Path | None = None, resolution: tuple[int, int] | None = None):
         import rfdetr
 
         cls = getattr(rfdetr, RFDETR_SIZES[size])
-        weights = {} if checkpoint is None else {"pretrain_weights": str(checkpoint)}
-        self.model = cls(device=pick_device(), **weights)
+        options = {} if checkpoint is None else {"pretrain_weights": str(checkpoint)}
+        if resolution is not None:
+            options["resolution"] = resolution
+        self.model = cls(device=pick_device(), **options)
         self.pretrained = checkpoint is None
 
     def __call__(self, image: Image.Image, threshold: float = 0.0) -> Prediction:

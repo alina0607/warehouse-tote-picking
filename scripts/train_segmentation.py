@@ -34,11 +34,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", help="name of the run, stored in runs/")
     parser.add_argument("--size", choices=RFDETR_SIZES, default="nano")
+    parser.add_argument(
+        "--resolution", type=int, nargs=2, metavar=("HEIGHT", "WIDTH"), help="multiples of 24"
+    )
     parser.add_argument("--pictures", type=int, default=0, help="training pictures, 0 for all")
     parser.add_argument("--val-pictures", type=int, default=300)
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch", type=int, default=8)
     parser.add_argument("--accumulate", type=int, default=1, help="batches per weight update")
+    parser.add_argument("--warmup", type=int, default=200, help="batches with a rising learning rate")
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--resume", action="store_true")
@@ -54,7 +58,8 @@ if __name__ == "__main__":
 
     import rfdetr
 
-    model = getattr(rfdetr, RFDETR_SIZES[args.size])(device=pick_device())
+    resolution = {"resolution": tuple(args.resolution)} if args.resolution else {}
+    model = getattr(rfdetr, RFDETR_SIZES[args.size])(device=pick_device(), **resolution)
     start = time.time()
     model.train(
         dataset_dir=str(dataset),
@@ -65,7 +70,7 @@ if __name__ == "__main__":
         lr=args.lr,
         num_workers=args.workers,
         lr_scheduler="cosine",
-        warmup_epochs=min(1.0, 200 * args.batch / pictures),
+        warmup_epochs=min(1.0, args.warmup * args.batch / pictures),
         checkpoint_interval=10,  # last.ckpt is written every epoch unless this is 1
         resume=str(out / "last.ckpt") if args.resume else None,
         device=pick_device(),
