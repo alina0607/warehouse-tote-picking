@@ -1,34 +1,37 @@
 # Warehouse Tote Picking
 
-Outline every object in a cluttered warehouse tote, choose one, pick it, and notice when the pick failed.
+Outline every object in a cluttered warehouse tote, so that a robot can choose one and pick it.
 
-Perception is trained on real pictures from Amazon warehouses ([ARMBench](https://arxiv.org/abs/2303.16382)). The
-picking cell runs in simulation only; nothing here has been tested on a real robot.
+**RF-DETR Medium, fine-tuned here on real Amazon warehouse pictures, reaches 78.9 mAP50. The Mask R-CNN checkpoint
+Amazon published with the data reaches 76.5 with the same scoring script.** It is also ahead on two kinds of totes it
+was never trained on. mAP50 is a score from 0 to 100 for finding every object without false alarms; an outline counts
+when it overlaps the label by at least half.
 
-## Status
+![Labels and predictions on one full tote](docs/example.png)
 
-- [x] ARMBench data checked and prepared
-- [x] One scoring script for all models, next to Amazon's published CNN baseline
-- [x] RF-DETR Nano and Medium fine-tuned on all training pictures
-- [ ] RF-DETR Medium with larger input pictures (792x960 instead of 432x432), in training
-- [ ] MuJoCo picking cell with an industrial arm: pick, verify, recover, place
+*The first test picture with at least 16 labelled objects, not picked by score. Masks scoring 0.5 or more are drawn.*
 
-## Setup
+## Situation
 
-Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
+Before a warehouse robot can pick an object, it has to see where that object ends and the next one begins. In a full
+tote, objects overlap, bend, shine and hide each other.
 
-```bash
-uv venv --python 3.12
-uv pip install -e ".[perception,sim,dev]"
-.venv/bin/pytest
-.venv/bin/python scripts/fetch_data.py      # 20 GB download, 20 GB unpacked
-.venv/bin/python scripts/prepare_data.py    # smaller copies, 12 GB in data/coco
-```
+Amazon published [ARMBench](https://arxiv.org/abs/2303.16382), a set of labelled pictures from its warehouses, together
+with a trained Mask R-CNN, a type of CNN from 2017. That model gets worse as totes fill up: from 94.2 mAP50 with up to
+5 objects to 68.0 with more than 25.
 
-## Data
+## Task
 
-ARMBench segmentation has three subsets. Only the training split of the first one is used for training. The other two
-show what happens when the camera, the warehouse or the kind of clutter changes.
+1. Train a newer transformer model that finds objects better than Amazon's published checkpoint.
+2. Compare the two fairly: same test pictures, same scoring, and no test picture used in training.
+3. Check that the model also works on totes it was not trained on.
+4. Use it in a simulated picking cell that picks, verifies, recovers and places. **This step is not done yet.** So far
+   the project covers perception only, and nothing here has been tested on a real robot.
+
+## Action
+
+**1. Checked the data before training.** ARMBench segmentation has three subsets. Only the training split of the first
+one is used for training.
 
 | Subset | Train | Validation | Test | What is different |
 |---|---|---|---|---|
@@ -36,7 +39,7 @@ show what happens when the camera, the warehouse or the kind of clutter changes.
 | zoomed-out-tote | 4,083 | 874 | 880 | another warehouse, camera further away |
 | same-object | 2,320 | 496 | 507 | identical objects packed together, often no tote |
 
-Things to know before using the labels:
+The labels have traps:
 
 - **Category numbers differ.** Category 1 is the tote in two subsets and the object in the third.
 - **Two pictures share one id** in the training split and again in the validation split. Their labels cannot be told
@@ -44,10 +47,22 @@ Things to know before using the labels:
 - **The splits are not alike.** In the original files, 30% of the test pictures of mix-object-tote are 1224x1024, but
   fewer than 1% of the training pictures.
 
-## Results
+**2. Built one scoring script for all models.** Amazon's checkpoint and every RF-DETR go through the same code, which
+also groups the scores by how full the tote is.
 
-RF-DETR Medium, fine-tuned here, scores higher than the Mask R-CNN checkpoint Amazon published with the data, on all
-three test splits. Both went through the same scoring script. RF-DETR never saw the two transfer subsets in training.
+**3. Started small, then scaled where the scores pointed.** RF-DETR Nano on 4,000 pictures reached 68.6 mAP50. All
+pictures raised it to 72.8, still behind Amazon's 76.5, and furthest behind in full totes. So the next model was RF-DETR
+Medium, which is larger and sees the tote at 432x432 pixels instead of 312x312.
+
+**4. Moved training to a rented GPU.** RF-DETR Medium trained for 2 h 32 min on an NVIDIA A10, for about $4, with a
+script that saves its progress and continues after an interruption.
+
+**5. Measured how certain the gap is.** [scripts/compare_models.py](scripts/compare_models.py) resamples the test
+pictures 1,000 times and scores both models each time.
+
+## Result
+
+RF-DETR Medium scores higher than Amazon's checkpoint on all three test splits.
 
 Object masks on the test splits, mAP50 / mAP75 in percent:
 
@@ -75,11 +90,7 @@ one training run.
 
 ![mAP50 by number of objects in the picture](docs/clutter.png)
 
-![Labels and predictions on one full tote](docs/example.png)
-
-*The first test picture with at least 16 labelled objects, not picked by score. Masks scoring 0.5 or more are drawn.*
-
-How to read this:
+### What the scores show
 
 - **Fuller totes are harder for every model.** From 1-5 objects to more than 25, RF-DETR Medium drops from 95.8 to 69.4
   mAP50 and Amazon's model from 94.2 to 68.0. The lead is smallest in the fullest totes.
@@ -92,7 +103,7 @@ How to read this:
   masks also cover the equipment around the tote.
 - **The speed gap depends on the hardware.** On an NVIDIA A10 it is 35 ms for RF-DETR Medium against 46 ms.
 
-Limits:
+### Limits
 
 - **One training run per model.** Another random seed would shift the scores.
 - **A newer model against an older one.** RF-DETR starts from more recent pretraining, and how Amazon trained its
@@ -103,7 +114,24 @@ Limits:
 
 All scores, also by number of objects per picture, are in [results/segmentation.json](results/segmentation.json).
 
-### Reproduce
+### Next
+
+- [ ] RF-DETR Medium with larger input pictures (792x960 instead of 432x432), in training
+- [ ] MuJoCo picking cell with an industrial arm: pick, verify, recover, place
+
+## Setup
+
+Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv venv --python 3.12
+uv pip install -e ".[perception,sim,dev]"
+.venv/bin/pytest
+.venv/bin/python scripts/fetch_data.py      # 20 GB download, 20 GB unpacked
+.venv/bin/python scripts/prepare_data.py    # smaller copies, 12 GB in data/coco
+```
+
+## Reproduce
 
 ```bash
 .venv/bin/python scripts/fetch_data.py baseline   # Amazon's checkpoint
@@ -141,6 +169,7 @@ On the transfer subsets, the published mAP50 is 25 and 11 for Mask R-CNN, and 57
 - Pictures and labels: [ARMBench](http://armbench.com), Amazon.com, Inc.,
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from
   [Hugging Face](https://huggingface.co/datasets/amazon/armbench-segmentation). They are resized here and not
-  redistributed, except the picture in `docs/example.png`, which has outlines drawn on it. Mitash et al., "ARMBench: An object-centric benchmark dataset for robotic manipulation", 2023.
+  redistributed, except the picture in `docs/example.png`, which has outlines drawn on it. Mitash et
+  al., "ARMBench: An object-centric benchmark dataset for robotic manipulation", 2023.
 - [RF-DETR](https://github.com/roboflow/rf-detr), Apache 2.0. Robinson et al., "RF-DETR: Neural Architecture Search for
   Real-Time Detection Transformers", ICLR 2026.
