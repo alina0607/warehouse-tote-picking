@@ -1,11 +1,20 @@
 # Warehouse Tote Picking
 
-Outline every object in a cluttered warehouse tote, so that a robot can choose one and pick it.
+**Can a newer transformer recognise objects in a warehouse tote faster than a traditional CNN, from smaller pictures?**
 
-**RF-DETR Medium, fine-tuned here on real Amazon warehouse pictures, reaches 78.9 mAP50. The Mask R-CNN checkpoint
-Amazon published with the data reaches 76.5 with the same scoring script.** It is also ahead on two kinds of totes it
-was never trained on. mAP50 is a score from 0 to 100 for finding every object without false alarms; an outline counts
-when it overlaps the label by at least half.
+The model Amazon published for its warehouse pictures is a CNN, Mask R-CNN. This project fine-tunes a transformer,
+RF-DETR, on pictures from the same dataset and compares the two with the same scoring script:
+
+| | Amazon's CNN | Transformer, trained here |
+|---|---|---|
+| Model | Mask R-CNN (2017), ResNet-50 | RF-DETR Medium (2025) |
+| Picture size the model works on | 800x956 | **432x432, a quarter of the pixels** |
+| Time per picture, Apple M5 | 268 ms | **75 ms, 3.6 times faster** |
+| Time per picture, NVIDIA A10 | 46 ms | **35 ms, 1.3 times faster** |
+| Objects found (mAP50) | 76.5 | **78.9** |
+
+mAP50 is a score from 0 to 100 for finding every object without false alarms; an outline counts when it overlaps the
+label by at least half. The transformer is also ahead on two kinds of totes it was never trained on.
 
 ![Labels and predictions on one full tote](docs/example.png)
 
@@ -17,12 +26,16 @@ Before a warehouse robot can pick an object, it has to see where that object end
 tote, objects overlap, bend, shine and hide each other.
 
 Amazon published [ARMBench](https://arxiv.org/abs/2303.16382), a set of labelled pictures from its warehouses, together
-with a trained Mask R-CNN, a type of CNN from 2017. That model gets worse as totes fill up: from 94.2 mAP50 with up to
-5 objects to 68.0 with more than 25.
+with a trained Mask R-CNN. This is a traditional CNN design from 2017. It works on large pictures, about 800x956
+pixels, and it gets worse as totes fill up: from 94.2 mAP50 with up to 5 objects to 68.0 with more than 25.
+
+Speed matters too. The arm cannot choose its next pick before the model has answered, and it usually has to look
+again after every pick. Newer transformer models promise good outlines from smaller pictures, which means less to compute.
 
 ## Task
 
-1. Train a newer transformer model that finds objects better than Amazon's published checkpoint.
+1. Train a newer transformer that recognises objects faster than Amazon's CNN, from smaller pictures, without finding
+   fewer of them.
 2. Compare the two fairly: same test pictures, same scoring, and no test picture used in training.
 3. Check that the model also works on totes it was not trained on.
 4. Use it in a simulated picking cell that picks, verifies, recovers and places. **This step is not done yet.** So far
@@ -50,9 +63,9 @@ The labels have traps:
 **2. Built one scoring script for all models.** Amazon's checkpoint and every RF-DETR go through the same code, which
 also groups the scores by how full the tote is.
 
-**3. Started small, then scaled where the scores pointed.** RF-DETR Nano on 4,000 pictures reached 68.6 mAP50. All
-pictures raised it to 72.8, still behind Amazon's 76.5, and furthest behind in full totes. So the next model was RF-DETR
-Medium, which is larger and sees the tote at 432x432 pixels instead of 312x312.
+**3. Started with the smallest pictures, then scaled where the scores pointed.** RF-DETR Nano on 4,000 pictures reached
+68.6 mAP50. All pictures raised it to 72.8, still behind Amazon's 76.5, and furthest behind in full totes. So the next
+model was RF-DETR Medium, which is larger and sees the tote at 432x432 pixels instead of 312x312.
 
 **4. Moved training to a rented GPU.** RF-DETR Medium trained for 2 h 32 min on an NVIDIA A10, for about $4, with a
 script that saves its progress and continues after an interruption.
@@ -62,7 +75,8 @@ pictures 1,000 times and scores both models each time.
 
 ## Result
 
-RF-DETR Medium scores higher than Amazon's checkpoint on all three test splits.
+**Yes, on these pictures.** RF-DETR Medium needs a quarter of the pixels, answers faster and scores higher than Amazon's
+checkpoint on all three test splits.
 
 Object masks on the test splits, mAP50 / mAP75 in percent:
 
@@ -101,13 +115,15 @@ one training run.
   mAP50. The pretrained Nano reaches 30.0.
 - **Totes in the other warehouse.** RF-DETR Medium finds them with 93.2 mAP50. Amazon's checkpoint scores 0: its tote
   masks also cover the equipment around the tote.
-- **The speed gap depends on the hardware.** On an NVIDIA A10 it is 35 ms for RF-DETR Medium against 46 ms.
+- **The speed gap depends on the hardware:** 3.6 times faster on an Apple M5, 1.3 times on an NVIDIA A10.
 
 ### Limits
 
+- **Faster recognition, not yet a faster arm.** Only the time per picture was measured. No arm has used the model yet.
 - **One training run per model.** Another random seed would shift the scores.
 - **A newer model against an older one.** RF-DETR starts from more recent pretraining, and how Amazon trained its
-  checkpoint is not known here. The comparison says which model finds objects better, not why.
+  checkpoint is not known here, including the picture size; 800x956 is what it works on when used. The comparison says
+  which model does better, not whether that is due to the transformer.
 - **Not the paper's scores.** Amazon's checkpoint is a torchvision Mask R-CNN; the paper describes another
   implementation, and its scoring may differ.
 - **COCO has no "object" class.** For the pretrained model, anything it recognises counts as an object.
