@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 dependencies = ["numpy", "pillow", "pycocotools"]
 
 [project.optional-dependencies]
-perception = ["rfdetr[train]>=1.13", "supervision", "torch", "torchvision"]
+perception = ["matplotlib", "rfdetr[train]>=1.13", "supervision", "torch", "torchvision"]
 sim = ["mujoco>=4.2"]
 dev = ["pytest", "ruff"]
 

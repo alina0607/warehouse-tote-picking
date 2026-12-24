@@ -102,6 +102,7 @@ if __name__ == "__main__":
     parser.add_argument("subset", choices=SUBSETS)
     parser.add_argument("--split", default="test")
     parser.add_argument("--size", default="nano")
+    parser.add_argument("--resolution", type=int, nargs=2, metavar=("HEIGHT", "WIDTH"))
     parser.add_argument("--checkpoint", type=Path, help="without it, RF-DETR is used as pretrained on COCO")
     parser.add_argument("--limit", type=int, help="only the first pictures, for quick checks")
     parser.add_argument("--data", type=Path, default=Path("data/coco"))
@@ -119,7 +120,8 @@ if __name__ == "__main__":
     if args.model == "maskrcnn":
         model = MaskRCNNSegmenter(args.checkpoint or Path("data/archive/latest.pt"))
     else:
-        model = RFDETRSegmenter(args.size, args.checkpoint)
+        resolution = tuple(args.resolution) if args.resolution else None
+        model = RFDETRSegmenter(args.size, args.checkpoint, resolution)
     coco_classes = args.model == "rfdetr" and args.checkpoint is None
     log = Path("runs/predictions") / args.name / f"{args.subset}-{args.split}.jsonl"
     detections = predict(model, truth, args.data / args.subset / "images", log, coco_classes)
