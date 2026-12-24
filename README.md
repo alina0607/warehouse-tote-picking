@@ -9,6 +9,7 @@ picking cell runs in simulation only; nothing here has been tested on a real rob
 
 - [x] ARMBench data checked and prepared
 - [x] One scoring script for all models, next to Amazon's published CNN baseline
+- [x] RF-DETR fine-tuned on 4,000 pictures
 - [ ] RF-DETR fine-tuned on all training pictures
 - [ ] MuJoCo picking cell with an industrial arm: pick, verify, recover, place
 
@@ -42,6 +43,43 @@ Things to know before using the labels:
   apart, so all four pictures are left out.
 - **The splits are not alike.** 30% of the test pictures of mix-object-tote are 1224x1024, but fewer than 1% of the
   training pictures.
+
+## Results
+
+Object masks on the test splits, mAP50 / mAP75 in percent. RF-DETR was fine-tuned on mix-object-tote only.
+
+| Model | mix-object-tote | zoomed-out-tote | same-object |
+|---|---|---|---|
+| RF-DETR Nano, pretrained on COCO only | 15.1 / 9.3 | 6.4 / 3.3 | 16.6 / 12.8 |
+| Mask R-CNN, checkpoint published by Amazon | 76.5 / 58.4 | 32.1 / 23.3 | 10.1 / 9.1 |
+| RF-DETR Nano, fine-tuned on 4,000 pictures for 5 epochs | 68.6 / 50.2 | 38.8 / 28.3 | 20.9 / 19.0 |
+
+How to read this:
+
+- **Amazon's model is still ahead on familiar pictures.** The gap grows with clutter: 94.2 against 93.1 mAP50 with up to
+  5 objects, 68.0 against 55.8 with more than 25.
+- **RF-DETR is ahead on both transfer subsets** and needs 43 ms per picture on an Apple M5, against 218 ms.
+- **First run, one seed.** It uses 13% of the training pictures and the smallest model.
+- **Not the paper's scores.** Amazon's checkpoint is a torchvision Mask R-CNN; the paper describes another
+  implementation, and its scoring may differ. All rows above went through the same script here.
+- **COCO has no "object" class.** For the pretrained model, anything it recognises counts as an object.
+- **Identical objects are still unsolved.** With 6 to 10 of them in a picture (76 pictures), fine-tuning lowered mAP50
+  from 30.0 to 4.8.
+- **Totes in the other warehouse.** The fine-tuned model reaches 97.9 mAP50 on them. Amazon's checkpoint scores 0: its
+  tote masks also cover the equipment around the tote.
+
+Scores by number of objects per picture are in [results/segmentation.json](results/segmentation.json).
+
+The run took 2 h 13 min on a Mac with 32 GB of memory, and later epochs were slower than the first. Ten epochs
+on all 30,991 pictures would take about 21 hours at the speed of the first epoch, or 32 hours at the average speed.
+
+```bash
+.venv/bin/python scripts/train_segmentation.py nano-4k --pictures 4000 --epochs 5 --batch 4 --accumulate 2
+.venv/bin/python scripts/evaluate_segmentation.py rfdetr rfdetr-nano-4k mix-object-tote \
+    --checkpoint runs/nano-4k/checkpoint_best_total.pth
+.venv/bin/python scripts/fetch_data.py baseline   # Amazon's checkpoint
+.venv/bin/python scripts/evaluate_segmentation.py maskrcnn maskrcnn-amazon mix-object-tote
+```
 
 ## Related work
 
