@@ -5,30 +5,35 @@ import json
 import statistics
 import time
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from PIL import Image
 from pycocotools import mask as rle
 from pycocotools.coco import COCO
 
-from tote_picking.perception.metrics import MAX_DETECTIONS, average_precision, by_clutter
+from tote_picking.perception.metrics import MAX_DETECTIONS, Detection, average_precision, by_clutter
+
+if TYPE_CHECKING:
+    from tote_picking.perception.models import Prediction
 
 SUBSETS = ("mix-object-tote", "zoomed-out-tote-transfer-set", "same-object-transfer-set")
 TOTE, OBJECT = 1, 2
 
 
-def encode(mask: np.ndarray) -> dict:
+def encode(mask: np.ndarray) -> dict[str, Any]:
     out = rle.encode(np.asfortranarray(mask.astype(np.uint8)))
     return {"size": out["size"], "counts": out["counts"].decode()}
 
 
-def to_records(packed: np.ndarray, shape, scores, labels, image_id: int, coco_classes: bool) -> list[dict]:
+def to_records(
+    packed: np.ndarray, width: int, scores: np.ndarray, categories: np.ndarray, image_id: int
+) -> list[Detection]:
     """Best masks of each category as COCO records. Runs in a worker process, hence the packed bits."""
-    masks = np.unpackbits(packed, axis=-1, count=shape[-1]) if len(scores) else packed
-    # A model trained on COCO has no "object" class: whatever it recognises counts as an object.
-    categories = np.full(len(labels), OBJECT) if coco_classes else labels + 1
+    masks = np.unpackbits(packed, axis=-1, count=width) if len(scores) else packed
     records = []
     for category in (TOTE, OBJECT):
         mine = np.flatnonzero(categories == category)
@@ -45,7 +50,9 @@ def to_records(packed: np.ndarray, shape, scores, labels, image_id: int, coco_cl
     return records
 
 
-def predict(model, truth: COCO, images: Path, log: Path, coco_classes: bool) -> list[dict]:
+def predict(
+    model: Callable[[Image.Image], "Prediction"], truth: COCO, images: Path, log: Path, coco_classes: bool
+) -> list[Detection]:
     """Writes one line per picture, so a stopped run loses only the last few pictures."""
     done = {}
     if log.exists():
@@ -67,8 +74,15 @@ def predict(model, truth: COCO, images: Path, log: Path, coco_classes: bool) -> 
             before = time.perf_counter()
             found = model(image)
             latencies.append(time.perf_counter() - before)
-            packed = np.packbits(found.masks, axis=-1)
-            args = (packed, found.masks.shape, found.scores, found.labels, image_id, coco_classes)
+            # A model trained on COCO has no "object" class: whatever it recognises counts as an object.
+            categories = np.full(len(found.labels), OBJECT) if coco_classes else found.labels + 1
+            args = (
+                np.packbits(found.masks, axis=-1),
+                found.masks.shape[-1],
+                found.scores,
+                categories,
+                image_id,
+            )
             waiting.append((image_id, pool.submit(to_records, *args)))
             while len(waiting) > 12:
                 store(f)

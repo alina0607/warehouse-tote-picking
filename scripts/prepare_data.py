@@ -9,6 +9,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 from PIL import Image
 
@@ -30,7 +31,7 @@ def shrink(name: str, source: Path, target: Path) -> tuple[str, int, int, int, i
     return name, *old, *new
 
 
-def scale_annotation(a: dict, category: int, sx: float, sy: float) -> dict:
+def scale_annotation(a: dict[str, Any], category: int, sx: float, sy: float) -> dict[str, Any]:
     x, y, w, h = a["bbox"]
     return {
         "id": a["id"],

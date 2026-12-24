@@ -3,6 +3,8 @@
 import contextlib
 import io
 from collections import Counter
+from collections.abc import Iterable
+from typing import Any
 
 import numpy as np
 from pycocotools.coco import COCO
@@ -11,8 +13,13 @@ from pycocotools.cocoeval import COCOeval
 MAX_DETECTIONS = 100
 CLUTTER_BINS = {"1-5": (1, 5), "6-10": (6, 10), "11-15": (11, 15), "16-25": (16, 25), "26+": (26, 10_000)}
 
+Detection = dict[str, Any]  # one COCO result record
+Scores = dict[str, float]
 
-def average_precision(truth: COCO, detections: list[dict], category: int, image_ids=None) -> dict[str, float]:
+
+def average_precision(
+    truth: COCO, detections: list[Detection], category: int, image_ids: Iterable[int] | None = None
+) -> Scores:
     """Mask AP of one category at IoU 0.50 and 0.75, and averaged over 0.50:0.95."""
     image_ids = sorted(truth.getImgIds()) if image_ids is None else sorted(image_ids)
     wanted = set(image_ids)
@@ -38,7 +45,7 @@ def average_precision(truth: COCO, detections: list[dict], category: int, image_
     }
 
 
-def by_clutter(truth: COCO, detections: list[dict], category: int) -> dict[str, dict]:
+def by_clutter(truth: COCO, detections: list[Detection], category: int) -> dict[str, Scores]:
     """The same scores grouped by the number of labelled objects in the picture."""
     counts = Counter(a["image_id"] for a in truth.dataset["annotations"] if a["category_id"] == category)
     out = {}
