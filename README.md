@@ -70,8 +70,9 @@ How to read this:
 
 Scores by number of objects per picture are in [results/segmentation.json](results/segmentation.json).
 
-The run took 2 h 13 min on a Mac with 32 GB of memory, and later epochs were slower than the first. Ten epochs
-on all 30,991 pictures would take about 21 hours at the speed of the first epoch, or 32 hours at the average speed.
+The run took 2 h 13 min on a 32 GB Mac (Apple M5) that was also busy with other work. On the same Mac with nothing else
+running, training holds 5.5 pictures per second: about 1.6 hours per epoch on all 30,991 pictures, estimated from two
+timing runs of 392 updates each.
 
 ```bash
 .venv/bin/python scripts/train_segmentation.py nano-4k --pictures 4000 --epochs 5 --batch 4 --accumulate 2
