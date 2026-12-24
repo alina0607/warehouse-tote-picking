@@ -17,16 +17,22 @@ from tote_picking.perception.metrics import CLUTTER_BINS
 SUBSET = "mix-object-tote"
 OBJECT = 2
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
+LABEL_GAP = 2.4  # percentage points between two printed scores
 COLORS = ("#257de0", "#f47230", "#00b894")
 
 
 def clutter_chart(results: dict[str, Any], models: dict[str, str], out: Path) -> None:
     fig, ax = plt.subplots(figsize=(8, 4.2), dpi=160)
+    ends = []
     for (name, label), color in zip(models.items(), COLORS, strict=False):
         bins = results[name][f"{SUBSET}/test"]["by_objects_in_picture"]
         scores = [100 * bins[b]["mAP50"] for b in CLUTTER_BINS]
         ax.plot(range(len(scores)), scores, color=color, lw=2, marker="o", ms=7, mec="white", label=label)
-        ax.annotate(f"{scores[-1]:.1f}", (len(scores) - 1, scores[-1]), (9, 0), textcoords="offset points",
+        ends.append(scores[-1])
+    height = -np.inf
+    for score in sorted(ends):
+        height = max(score, height + LABEL_GAP)  # close scores would print on top of each other
+        ax.annotate(f"{score:.1f}", (len(CLUTTER_BINS) - 1, height), (9, 0), textcoords="offset points",
                     va="center", color=INK, fontsize=9)  # fmt: skip
     pictures = [
         results[next(iter(models))][f"{SUBSET}/test"]["by_objects_in_picture"][b] for b in CLUTTER_BINS
