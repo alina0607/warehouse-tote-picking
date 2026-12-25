@@ -19,6 +19,15 @@ CNN's, it is 9.6 points ahead, but no longer faster.
 mAP50 is a score from 0 to 100 for finding every object without false alarms; an outline counts when it overlaps the
 label by at least half. Both transformers are also ahead on two kinds of totes they were never trained on.
 
+**Does the robot arm pick better with it? In simulation, no.** On 100 simulated totes, the arm does about equally well
+with the small-picture transformer and with Amazon's CNN. What helps most is checking every pick and trying again
+elsewhere.
+
+![A simulated arm empties a tote](docs/picking.gif)
+
+*The first test tote, not picked by result, at 4 times the speed. Right: what the small-picture transformer sees, and
+the place it picks. The arm delivers 13 of 14 items in 17 attempts; one falls next to the tote.*
+
 ![Labels and predictions on one full tote](docs/example.png)
 
 *The first test picture with at least 16 labelled objects, not picked by score. Masks scoring 0.5 or more are drawn.*
@@ -41,8 +50,8 @@ after every pick. Newer transformer models promise good outlines from smaller pi
    fewer of them.
 2. Compare the two fairly: same test pictures, same scoring, and no test picture used in training.
 3. Check that the model also works on totes it was not trained on.
-4. Use it in a simulated picking cell that picks, verifies, recovers and places. **This step is not done yet.** So far
-   the project covers perception only, and nothing here has been tested on a real robot.
+4. Use it in a simulated picking cell with an industrial arm that picks, verifies, recovers and places, and measure
+   whether better outlines lead to better picks. Nothing here has been tested on a real robot.
 
 ## Action
 
@@ -79,7 +88,23 @@ learning rate and pictures per weight update. The difference between the two run
 **6. Measured how certain the gap is.** [scripts/compare_models.py](scripts/compare_models.py) resamples the test
 pictures 1,000 times and scores both models each time.
 
+**7. Built a picking cell in MuJoCo.** A UR10e arm with a suction cup empties a tote of 8 to 20 random cartons, bags,
+cans and bottles into a bin. For every pick it
+
+1. takes a picture with depth from above and outlines the objects,
+2. chooses a flat place on an item that nothing lies on,
+3. presses the cup on, switches the vacuum on and checks whether it holds, before and after lifting,
+4. places the item, or remembers the place that failed and tries another one.
+
+The models saw no simulated pictures in training.
+
+**8. Compared six ways of picking on the same 100 totes.** The first 100 test totes showed that the arm gave up too
+early, after 6 failures in a row. The limit is now 12. Because that change came from looking at test results, all six
+were tested again on 100 new totes, and only those scores are reported.
+
 ## Result
+
+### Recognition
 
 Both versions of RF-DETR Medium score higher than Amazon's checkpoint on all three test splits. The small one is also
 faster.
@@ -112,7 +137,7 @@ one training run.
 
 ![mAP50 by number of objects in the picture](docs/clutter.png)
 
-### What the scores show
+#### What the scores show
 
 - **Large pictures help most where objects look small or hide each other.** With more than 25 objects, large pictures
   raise RF-DETR Medium from 69.4 to 80.1 mAP50. Amazon's model reaches 68.0. With up to 5 objects, all three are above
@@ -129,9 +154,41 @@ one training run.
 - **Totes in the other warehouse.** RF-DETR Medium finds the tote itself with 93.2 mAP50 on small and 83.9 on large
   pictures. Amazon's checkpoint scores 0: its tote masks also cover the equipment around the tote.
 
+### Picking in simulation
+
+100 totes with 1,385 items, none used during development. The arm may try 1.5 times per item.
+
+| How the arm sees | Items delivered | Attempts that deliver one item |
+|---|---|---|
+| Exact outlines from the simulator | 83.9% (81.9 to 85.9) | 69.7% (66.8 to 73.0) |
+| **RF-DETR Medium 432x432** | 83.2% (81.3 to 85.2) | 69.2% (66.2 to 72.4) |
+| Mask R-CNN, checkpoint published by Amazon | 83.1% (81.0 to 85.3) | 68.0% (64.8 to 71.4) |
+| RF-DETR Medium 792x960 | 81.7% (79.5 to 83.9) | 65.8% (62.9 to 69.1) |
+| No model: highest flat place in the depth picture | 79.9% (76.6 to 83.0) | 61.2% (57.9 to 64.6) |
+| RF-DETR Medium 792x960, without checks | 57.3% (51.0 to 63.6) | 41.5% (36.4 to 47.3) |
+
+In brackets: 95% intervals from resampling the totes. The differences below compare the same totes.
+
+- **Checking matters most.** Without the vacuum check and the memory of failed places, the arm delivers 24.5 points
+  fewer items (18.4 to 30.4), and 58% of its attempts end with an item reported as placed that is not in the bin.
+- **Outlines help.** With RF-DETR on small pictures, 8.0 points more attempts succeed than with depth alone (5.4 to
+  10.6).
+- **The transformer does not pick better than Amazon's CNN here.** The small one is 1.2 points ahead (-1.4 to +3.9),
+  the large one 2.1 points behind (-4.7 to +0.4). Neither gap is clear.
+- **Better scores on pictures did not mean better picks.** The large-picture model is the best on real pictures, but
+  picks 3.4 points worse than the small one (1.1 to 5.7). In the earlier round, before the rule change, the two were
+  level (+0.7, -1.7 to +3.0), so I would not call the large one worse, only not better.
+- **Seeing is not the bottleneck.** Even with exact outlines, 30% of the attempts fail. Leaking surfaces, steeply
+  leaning bags and round cans are what I saw left behind during development. The next gain is more likely in the
+  gripper and the choice of grasp.
+- **Faster recognition saves little time here.** An attempt takes about 8 seconds of arm movement; the small model
+  saves about 0.15 seconds per picture on an Apple M5.
+
 ### Limits
 
-- **Faster recognition, not yet a faster arm.** Only the time per picture was measured. No arm has used the model yet.
+- **Simulation only.** The rates say nothing about a real robot. How often surfaces leak (one in eight), the weights and
+  the strength of the suction are my assumptions, and the items are simple shapes.
+- **Arm time without computing time.** The simulation stands still while the model works.
 - **One training run per model.** Another random seed would shift the scores.
 - **A newer model against an older one.** RF-DETR starts from more recent pretraining, and how Amazon trained its
   checkpoint is not known here, including the picture size; 800x956 is what it works on when used. The comparison says
@@ -140,11 +197,8 @@ one training run.
   implementation, and its scoring may differ.
 - **COCO has no "object" class.** For the pretrained model, anything it recognises counts as an object.
 
-All scores, also by number of objects per picture, are in [results/segmentation.json](results/segmentation.json).
-
-### Next
-
-- [ ] MuJoCo picking cell with an industrial arm: pick, verify, recover, place
+All scores are in [results/segmentation.json](results/segmentation.json), also by number of objects per picture, and in
+[results/picking.json](results/picking.json), for every tote.
 
 ## Setup
 
@@ -156,6 +210,7 @@ uv pip install -e ".[perception,sim,dev]"
 .venv/bin/pytest
 .venv/bin/python scripts/fetch_data.py      # 20 GB download, 20 GB unpacked
 .venv/bin/python scripts/prepare_data.py    # smaller copies, 12 GB in data/coco
+.venv/bin/python scripts/fetch_robot.py     # arm model for the simulation, 35 MB
 ```
 
 ## Reproduce
@@ -171,6 +226,13 @@ uv pip install -e ".[perception,sim,dev]"
 
 For the large pictures, add `--resolution 792 960` to training and scoring, and train with
 `--batch 2 --accumulate 4 --warmup 800`.
+
+The picking cell needs both trained RF-DETR Medium models and Amazon's checkpoint:
+
+```bash
+.venv/bin/python scripts/evaluate_picking.py --first-seed 2000 --totes 100 --out results/picking.json
+.venv/bin/python scripts/pick_demo.py --seed 2000 --items 14
+```
 
 On a rented NVIDIA A10 with [scripts/train_on_modal.py](scripts/train_on_modal.py), RF-DETR Medium trained for 2 h 32
 min on small pictures and 7 h 9 min on large ones, for about $4 and $11. It used up to 18.7 and 20.6 GB of GPU memory.
@@ -203,3 +265,5 @@ On the transfer subsets, the published mAP50 is 25 and 11 for Mask R-CNN, and 57
   al., "ARMBench: An object-centric benchmark dataset for robotic manipulation", 2023.
 - [RF-DETR](https://github.com/roboflow/rf-detr), Apache 2.0. Robinson et al., "RF-DETR: Neural Architecture Search for
   Real-Time Detection Transformers", ICLR 2026.
+- UR10e arm model: [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), BSD 3-Clause. It is
+  downloaded by a script and not redistributed here.
