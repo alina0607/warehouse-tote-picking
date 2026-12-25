@@ -22,9 +22,13 @@ class Rules:
     roughest: float = 0.0035  # metres, root mean square distance from a plane under the cup
     rough_cost: float = 200.0  # lost score per metre of roughness
     chances: int | None = 3  # failures before an item is left for a person; None remembers only places
+    longest: float = 0.3  # metres: a longer outline covers several items and is ignored
+    gentle: float = 15.0  # degrees: an item that leans more is turned upright slowly
+    pushes: int = 2  # tries to push over an item that stands, when nothing can be picked
 
 
-FIRST_RULES = Rules(steepest=55.0, roughest=0.0022, rough_cost=0.0, chances=None)
+EARLIER_RULES = Rules(longest=np.inf, gentle=90.0, pushes=0)  # as published before
+NO_PUSHES = Rules(pushes=0)
 
 
 @dataclass

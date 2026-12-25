@@ -10,6 +10,7 @@ from tote_picking.cell.grasps import Grasp, Rules
 from tote_picking.cell.planners import SAME_PLACE, Planner
 from tote_picking.cell.robot import DOWN, LINE_SPEED, TOUCH_SPEED, TRAVEL, Robot, Unreachable
 from tote_picking.cell.scene import BIN
+from tote_picking.cell.topple import Push, pushes
 
 APPROACH = 0.05  # metres above the surface where the slow part starts
 PRESS = 0.014  # how far the arm goes past the expected surface to find it
@@ -17,6 +18,9 @@ CLEARANCE = 0.003  # metres above the surface where collisions are checked
 AVOID = 0.03  # metres around a place that failed, twice that if it fails again
 NEARBY = 0.08  # a successful pick changes the pile this far around
 LIFT_SPEED = 0.12  # m/s, until the item is clear of its neighbours
+TURN = 1.2  # seconds from there to the travelling height, while the item turns upright
+PUSH_SPEED = 0.12  # m/s
+SAME_ITEM = 0.05  # metres between two pushes on the same item
 PATIENCE = 12  # failures in a row before giving up
 PLACES = [np.array([x, y]) for x in (-0.09, 0.09) for y in (-0.17, 0.0, 0.17)]
 
@@ -30,6 +34,7 @@ class Report:
     no_seal: int = 0
     lost: int = 0
     unreachable: int = 0
+    pushed: int = 0
     seconds: float = 0.0
     gave_up: bool = False
     log: list[str] = field(default_factory=list)
@@ -60,6 +65,7 @@ class Agent:
         self.rules = rules
         self.trouble: list[np.ndarray] = []  # places that failed, kept until their item is picked
         self.rng = np.random.default_rng([seed, 1])
+        self.pushed: list[np.ndarray] = []  # where items stood that were pushed
         self.failed: list[tuple[np.ndarray, float]] = []  # place and distance to keep
         self.report = Report()
 
@@ -71,27 +77,31 @@ class Agent:
             view = self.camera.look(self.rng)
             plan = self._first_reachable(self._without_hopeless(self.planner(view)))
             if plan is None:
+                if self.checks and self._push_over(view.points):
+                    continue
                 break
             report.attempts += 1
-            place = plan[0].position
-            near = [np.linalg.norm(place - p) < NEARBY for p, _ in self.failed]
             claimed = self._pick_and_place(*plan)
             if self.after_attempt:
                 self.after_attempt(claimed)
-            if claimed:
-                report.claimed += 1
-                self.failed = [f for f, close in zip(self.failed, near, strict=True) if not close]
-                self.trouble = [p for p in self.trouble if not on_item(plan[0], p)]
-                misses = 0
-            else:
-                self.failed.append((place, AVOID * (2 if any(near) else 1)))
-                self.trouble.append(place)
-                misses += 1
-                if self.checks and misses >= PATIENCE:
-                    report.gave_up = True
-                    break
+            self._remember(plan[0], claimed)
+            misses = 0 if claimed else misses + 1
+            if self.checks and misses >= PATIENCE:
+                report.gave_up = True
+                break
         report.seconds = self.robot.data.time - start
         return report
+
+    def _remember(self, grasp: Grasp, claimed: bool) -> None:
+        """A failure is kept until something near it is picked, or for an item until that item is."""
+        near = [np.linalg.norm(grasp.position - place) < NEARBY for place, _ in self.failed]
+        if claimed:
+            self.report.claimed += 1
+            self.failed = [f for f, close in zip(self.failed, near, strict=True) if not close]
+            self.trouble = [place for place in self.trouble if not on_item(grasp, place)]
+        else:
+            self.failed.append((grasp.position, AVOID * (2 if any(near) else 1)))
+            self.trouble.append(grasp.position)
 
     def _without_hopeless(self, grasps: list[Grasp]) -> list[Grasp]:
         """Tries items that failed after the others, and leaves those that failed too often for a person."""
@@ -122,6 +132,50 @@ class Agent:
             return grasp, down, touch
         return None
 
+    def _push_over(self, points: np.ndarray) -> bool:
+        """Pushes one standing item over, at most `rules.pushes` times each. It counts as an attempt."""
+        robot, down = self.robot, None
+        for push in pushes(points):
+            before, failures = (
+                sum(np.linalg.norm(push.top[:2] - p[:2]) < SAME_ITEM for p in places)
+                for places in (self.pushed, self.trouble)
+            )
+            if before >= self.rules.pushes or failures >= (self.rules.chances or np.inf):
+                continue
+            down = self._way_to(push)
+            if down:
+                break
+        if not down:
+            return False
+        self.report.attempts += 1
+        self.report.pushed += 1
+        self.report.log.append("pushed over")
+        self.pushed.append(push.top)
+        there, across = down
+        robot.turn_to(there[0])
+        robot.follow(there, 1.5 * (TRAVEL - push.start[2]) / LINE_SPEED)
+        robot.follow(across, np.linalg.norm(push.end - push.start) / PUSH_SPEED)
+        self._lift(robot.line(np.array([*push.end[:2], TRAVEL]), push.end, DOWN, across[-1]))
+        robot.turn_to(robot.home)
+        robot.wait(0.5)
+        # The item lies somewhere else now, so what failed around it no longer counts.
+        self.failed = [f for f in self.failed if np.linalg.norm(f[0][:2] - push.top[:2]) > NEARBY]
+        if self.after_attempt:
+            self.after_attempt(False)
+        return True
+
+    def _way_to(self, push: Push) -> tuple[Path, Path] | None:
+        robot = self.robot
+        try:
+            joints = robot.solve(np.array([*push.start[:2], TRAVEL]), DOWN, robot.home)
+            down = robot.line(np.array([*push.start[:2], TRAVEL]), push.start, DOWN, joints)
+            across = robot.line(push.start, push.end, DOWN, down[-1])
+        except Unreachable:
+            return None
+        if any(robot.hits_container(q) for q in (down[-1], across[-1])):
+            return None
+        return down, across
+
     def _pick_and_place(self, grasp: Grasp, down: Path, touch: Path) -> bool:
         robot, report = self.robot, self.report
         robot.turn_to(down[0])
@@ -136,7 +190,8 @@ class Agent:
             self._lift(down)
             robot.turn_to(robot.home)  # out of the picture
             return False
-        self._lift(down)
+        leaning = np.degrees(np.arccos(np.clip(grasp.axis @ DOWN, -1, 1)))
+        self._lift(down, TURN * (2 if leaning > self.rules.gentle else 1))
         if self.checks and not robot.vacuum:
             report.lost += 1
             report.log.append("lost while lifting")
@@ -158,7 +213,7 @@ class Agent:
         report.log.append("placed")
         return True
 
-    def _lift(self, down: Path) -> None:
+    def _lift(self, down: Path, seconds: float = TURN) -> None:
         now = self.robot.data.ctrl[:6].copy()
         self.robot.follow([now, down[-1]], APPROACH / LIFT_SPEED)
-        self.robot.follow(down[::-1], 1.2)
+        self.robot.follow(down[::-1], seconds)

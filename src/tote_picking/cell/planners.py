@@ -33,12 +33,21 @@ def with_last_resort(view: View, masks: np.ndarray, scores: np.ndarray, rules: R
     return on_outlines(view.points, masks, scores, rules) + others
 
 
+def length(points: np.ndarray) -> float:
+    """Longer side of the area that an outline covers, without stray pixels."""
+    if not len(points):
+        return 0.0
+    low, high = np.percentile(points[::7, :2], [2, 98], axis=0)
+    return float((high - low).max())
+
+
 def from_model(model: Callable[..., Prediction], rules: Rules) -> Planner:
     """Outlines of a trained model."""
 
     def plan(view: View) -> list[Grasp]:
         found = model(view.image, LEAST_SURE)
         keep = (found.labels == OBJECT) & (found.masks.sum((1, 2)) >= SMALLEST)
+        keep &= [length(view.points[mask]) < rules.longest for mask in found.masks]
         return with_last_resort(view, found.masks[keep], found.scores[keep], rules)
 
     return plan

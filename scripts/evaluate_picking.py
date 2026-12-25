@@ -3,7 +3,7 @@
 import argparse
 import json
 from concurrent.futures import ProcessPoolExecutor
-from functools import cache
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -12,21 +12,21 @@ import numpy as np
 from tote_picking.cell import scene
 from tote_picking.cell.agent import Agent
 from tote_picking.cell.camera import Camera
-from tote_picking.cell.grasps import FIRST_RULES, Rules
+from tote_picking.cell.grasps import EARLIER_RULES, NO_PUSHES, Rules
 from tote_picking.cell.planners import Planner, from_depth, from_model, from_truth
 from tote_picking.cell.robot import Robot
 
 RUNS = Path("runs")
-FIRST = "-first-rules"  # added to a way: choose and remember as in the first version
 BLIND = "-no-checks"  # added to a way: ignore the vacuum sensor and what failed before
+RULES = {"": Rules(), "-earlier-rules": EARLIER_RULES, "-no-pushes": NO_PUSHES, BLIND: Rules()}
 SEEING = ("truth", "rfdetr-432x432", "rfdetr-792x960", "maskrcnn-amazon", "depth")
-WAYS = (*SEEING, "rfdetr-432x432" + FIRST, "rfdetr-432x432" + BLIND)
+WAYS = (*SEEING, *("rfdetr-432x432" + how for how in RULES if how))
 ITEMS = (8, 20)  # fewest and most items in a tote
 SETTLE = 4.0  # seconds
 ATTEMPTS = 1.5  # allowed picks per item
 
 
-@cache
+@lru_cache(maxsize=1)  # each worker would otherwise keep every model, 40 GB in total
 def trained(way: str, rules: Rules) -> Planner:
     from tote_picking.perception.models import MaskRCNNSegmenter, RFDETRSegmenter
 
@@ -44,9 +44,8 @@ def inside(cell: scene.Cell, centre: np.ndarray, half: np.ndarray) -> np.ndarray
 
 
 def empty_tote(way: str, seed: int) -> dict[str, Any]:
-    rules = FIRST_RULES if way.endswith(FIRST) else Rules()
-    checks = not way.endswith(BLIND)
-    way = way.removesuffix(FIRST).removesuffix(BLIND)
+    how = next((how for how in RULES if how and way.endswith(how)), "")
+    way, rules = way.removesuffix(how), RULES[how]
     count = int(np.random.default_rng([seed, 2]).integers(ITEMS[0], ITEMS[1] + 1))
     cell = scene.build(seed, count)
     robot = Robot(cell)
@@ -72,7 +71,7 @@ def empty_tote(way: str, seed: int) -> dict[str, Any]:
         doubles += new > 1
         false_claims += claimed and new == 0
 
-    agent = Agent(robot, camera, planner, seed, rules, checks, judge)
+    agent = Agent(robot, camera, planner, seed, rules, how != BLIND, judge)
     report = agent.run(round(ATTEMPTS * start.sum()))
     robot.wait(1.0)
     camera.close()
@@ -89,6 +88,7 @@ def empty_tote(way: str, seed: int) -> dict[str, Any]:
         "false_claims": false_claims,
         "no_seal": report.no_seal,
         "lost": report.lost,
+        "pushed": report.pushed,
         "gave_up": report.gave_up,
         "seconds": round(report.seconds, 1),
     }
@@ -121,7 +121,7 @@ def summary(runs: list[dict[str, Any]]) -> dict[str, Any]:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--ways", nargs="+", choices=[way + how for way in SEEING for how in ("", FIRST, BLIND)], default=WAYS
+        "--ways", nargs="+", choices=[way + how for way in SEEING for how in RULES], default=WAYS
     )
     parser.add_argument("--first-seed", type=int, default=0)
     parser.add_argument("--totes", type=int, default=20)
