@@ -252,17 +252,32 @@ All scores are in [results/segmentation.json](results/segmentation.json), also b
 [results/picking.json](results/picking.json), for every tote. The times are in
 [results/speed.json](results/speed.json).
 
-## Setup
+## Try it
 
-Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
+Film the simulated arm emptying a tote, with the trained small-picture transformer. This needs no training and none of
+Amazon's pictures. Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
+git clone https://github.com/alina0607/warehouse-tote-picking.git
+cd warehouse-tote-picking
 uv venv --python 3.12
 uv pip install -e ".[perception,sim,dev]"
+.venv/bin/python scripts/fetch_robot.py     # arm model for the simulation, 35 MB
+.venv/bin/python scripts/fetch_model.py     # trained RF-DETR Medium 432x432, 142 MB
+.venv/bin/python scripts/pick_demo.py --seed 5000 --items 11 --out results/demo.gif
+```
+
+The last command takes about 25 seconds on an Apple M5 and writes the film at the top of this page to
+`results/demo.gif`; on other hardware, single picks may differ. Another `--seed` fills the tote with other items.
+
+## Setup for training and scoring
+
+After installing as above:
+
+```bash
 .venv/bin/pytest
 .venv/bin/python scripts/fetch_data.py      # 20 GB download, 20 GB unpacked
 .venv/bin/python scripts/prepare_data.py    # smaller copies, 12 GB in data/coco
-.venv/bin/python scripts/fetch_robot.py     # arm model for the simulation, 35 MB
 ```
 
 ## Reproduce
@@ -280,12 +295,15 @@ uv pip install -e ".[perception,sim,dev]"
 For the large pictures, add `--resolution 792 960` to training and scoring, and train with
 `--batch 2 --accumulate 4 --warmup 800`. For half precision, add `--half` to scoring.
 
-The picking cell needs both trained RF-DETR Medium models and Amazon's checkpoint:
+The full picking test needs both trained RF-DETR Medium models and Amazon's checkpoint. Only the small-picture model
+can be downloaded; the large one has to be trained:
 
 ```bash
 .venv/bin/python scripts/evaluate_picking.py --first-seed 5000 --totes 100 --out results/picking.json
-.venv/bin/python scripts/pick_demo.py --seed 5000 --items 11
 ```
+
+`fetch_model.py` puts the model where training the small one would save it. To train your own under the same name, move
+the downloaded one away first.
 
 On a rented NVIDIA A10 with [scripts/train_on_modal.py](scripts/train_on_modal.py), RF-DETR Medium trained for 2 h 32
 min on small pictures and 7 h 9 min on large ones, for about $4 and $11. It used up to 18.7 and 20.6 GB of GPU memory.
@@ -317,6 +335,8 @@ On the transfer subsets, the published mAP50 is 25 and 11 for Mask R-CNN, and 57
   redistributed, except the picture in `docs/example.png`, which has outlines drawn on it. Mitash et
   al., "ARMBench: An object-centric benchmark dataset for robotic manipulation", 2023.
 - [RF-DETR](https://github.com/roboflow/rf-detr), Apache 2.0. Robinson et al., "RF-DETR: Neural Architecture Search for
-  Real-Time Detection Transformers", ICLR 2026.
+  Real-Time Detection Transformers", ICLR 2026. The
+  [published model](https://github.com/alina0607/warehouse-tote-picking/releases/tag/rfdetr-medium-432x432) is
+  RF-DETR-Seg Medium, fine-tuned here on ARMBench pictures.
 - UR10e arm model: [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), BSD 3-Clause. It is
   downloaded by a script and not redistributed here.
