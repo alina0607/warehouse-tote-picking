@@ -52,7 +52,20 @@ def empty_tote(way: str, seed: int) -> dict[str, Any]:
         planner = from_depth
     else:
         planner = trained(way)
-    agent = Agent(robot, camera, planner, seed, checks=not way.endswith("no-checks"))
+    placed = inside(cell, scene.BIN, scene.BIN_HALF)
+    singles = doubles = false_claims = 0
+
+    def judge(claimed: bool) -> None:
+        """What the simulator saw happen during the last pick."""
+        nonlocal placed, singles, doubles, false_claims
+        now = inside(cell, scene.BIN, scene.BIN_HALF)
+        new = int((now & ~placed).sum())
+        placed = now
+        singles += new == 1
+        doubles += new > 1
+        false_claims += claimed and new == 0
+
+    agent = Agent(robot, camera, planner, seed, not way.endswith("no-checks"), judge)
     report = agent.run(round(ATTEMPTS * start.sum()))
     robot.wait(1.0)
     camera.close()
@@ -64,8 +77,9 @@ def empty_tote(way: str, seed: int) -> dict[str, Any]:
         "delivered": int(delivered.sum()),
         "outside": int(outside.sum()),
         "attempts": report.attempts,
-        "claimed": report.claimed,
-        "false_claims": max(report.claimed - int(delivered.sum()), 0),
+        "singles": singles,
+        "doubles": doubles,
+        "false_claims": false_claims,
         "no_seal": report.no_seal,
         "lost": report.lost,
         "gave_up": report.gave_up,
@@ -75,24 +89,25 @@ def empty_tote(way: str, seed: int) -> dict[str, Any]:
 
 def summary(runs: list[dict[str, Any]]) -> dict[str, Any]:
     """Totals over all totes. The intervals come from resampling the totes 2,000 times."""
-    names = ("delivered", "items", "attempts", "false_claims", "outside", "seconds")
+    names = ("delivered", "items", "attempts", "singles", "doubles", "false_claims", "outside", "seconds")
     table = np.array([[run[name] for name in names] for run in runs], dtype=float)
     draws = np.random.default_rng(0).integers(len(runs), size=(2000, len(runs)))
 
-    def rates(sums: np.ndarray) -> np.ndarray:
-        delivered, items, attempts, false_claims, outside, seconds = sums.T
-        return np.stack(
-            [delivered / items, delivered / attempts, false_claims / items, outside / items,
-             seconds / np.maximum(delivered, 1)], axis=-1
-        )  # fmt: skip
+    def rates(sums: np.ndarray) -> dict[str, np.ndarray]:
+        total = dict(zip(names, sums.T, strict=True))
+        return {
+            "share_delivered": total["delivered"] / total["items"],
+            "share_outside": total["outside"] / total["items"],
+            "single_picks_per_attempt": total["singles"] / total["attempts"],
+            "double_picks_per_attempt": total["doubles"] / total["attempts"],
+            "false_claims_per_attempt": total["false_claims"] / total["attempts"],
+            "seconds_per_item": total["seconds"] / np.maximum(total["delivered"], 1),
+        }
 
-    low, high = np.percentile(rates(table[draws].sum(1)), [2.5, 97.5], axis=0)
-    labels = ("share_delivered", "success_per_attempt", "share_falsely_claimed", "share_outside",
-              "seconds_per_item")  # fmt: skip
-    values = rates(table.sum(0)[None])[0]
+    values, spread = rates(table.sum(0)[None]), rates(table[draws].sum(1))
     out: dict[str, Any] = {name: int(total) for name, total in zip(names[:3], table.sum(0), strict=False)}
-    for k, label in enumerate(labels):
-        out[label] = [round(float(v[k]), 4) for v in (values, low, high)]
+    for name, value in values.items():
+        out[name] = [round(float(v), 4) for v in (value[0], *np.percentile(spread[name], [2.5, 97.5]))]
     return {"totes": len(runs), **out}
 
 

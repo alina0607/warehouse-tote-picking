@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .DS_Store
+MUJOCO_LOG.TXT
 
 # Downloaded by scripts/fetch_data.py
 data/

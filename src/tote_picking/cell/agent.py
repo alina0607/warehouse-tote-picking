@@ -1,5 +1,6 @@
 """Empties a tote: look, choose, pick, check, try again elsewhere, place."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -37,7 +38,16 @@ class Report:
 class Agent:
     """`checks=False` skips the vacuum sensor and the memory of failed places, as a fixed programme would."""
 
-    def __init__(self, robot: Robot, camera: Camera, planner: Planner, seed: int, checks: bool = True):
+    def __init__(
+        self,
+        robot: Robot,
+        camera: Camera,
+        planner: Planner,
+        seed: int,
+        checks: bool = True,
+        after_attempt: Callable[[bool], None] | None = None,
+    ):
+        self.after_attempt = after_attempt
         self.robot, self.camera, self.planner, self.checks = robot, camera, planner, checks
         self.rng = np.random.default_rng([seed, 1])
         self.failed: list[tuple[np.ndarray, float]] = []  # place and distance to keep
@@ -55,7 +65,10 @@ class Agent:
             report.attempts += 1
             place = plan[0].position
             near = [np.linalg.norm(place - p) < NEARBY for p, _ in self.failed]
-            if self._pick_and_place(*plan):
+            claimed = self._pick_and_place(*plan)
+            if self.after_attempt:
+                self.after_attempt(claimed)
+            if claimed:
                 report.claimed += 1
                 self.failed = [f for f, close in zip(self.failed, near, strict=True) if not close]
                 misses = 0
