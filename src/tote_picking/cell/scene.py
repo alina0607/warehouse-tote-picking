@@ -72,7 +72,7 @@ def add_item(spec: mujoco.MjSpec, k: int, item: Item, pos: np.ndarray, quat: np.
     body.add_freejoint(name=f"item{k}")
     body.add_geom(name=f"seen{k}", type=mujoco.mjtGeom.mjGEOM_MESH, meshname=f"item{k}", material=f"print{k}",
                   contype=0, conaffinity=0, group=VISIBLE, mass=0)  # fmt: skip
-    solid = {"mass": item.mass, "group": SOLID, "friction": [0.45, 0.005, 0.0002], "condim": 4}
+    solid = {"mass": item.mass, "group": SOLID, "friction": [0.45, 0.005, 0.0005], "condim": 6}
     if item.kind == "bag":
         # A thin mesh can slip through the floor of the tote, a box cannot.
         body.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=item.half_size * [0.9, 0.9, 1], **solid)
