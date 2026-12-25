@@ -12,26 +12,30 @@ import numpy as np
 from tote_picking.cell import scene
 from tote_picking.cell.agent import Agent
 from tote_picking.cell.camera import Camera
+from tote_picking.cell.grasps import FIRST_RULES, Rules
 from tote_picking.cell.planners import Planner, from_depth, from_model, from_truth
 from tote_picking.cell.robot import Robot
 
 RUNS = Path("runs")
-WAYS = ("truth", "rfdetr-792x960", "rfdetr-432x432", "maskrcnn-amazon", "depth", "rfdetr-792x960-no-checks")
+FIRST = "-first-rules"  # added to a way: choose and remember as in the first version
+BLIND = "-no-checks"  # added to a way: ignore the vacuum sensor and what failed before
+SEEING = ("truth", "rfdetr-432x432", "rfdetr-792x960", "maskrcnn-amazon", "depth")
+WAYS = (*SEEING, "rfdetr-432x432" + FIRST, "rfdetr-432x432" + BLIND)
 ITEMS = (8, 20)  # fewest and most items in a tote
 SETTLE = 4.0  # seconds
 ATTEMPTS = 1.5  # allowed picks per item
 
 
 @cache
-def trained(way: str) -> Planner:
+def trained(way: str, rules: Rules) -> Planner:
     from tote_picking.perception.models import MaskRCNNSegmenter, RFDETRSegmenter
 
     if way == "maskrcnn-amazon":
-        return from_model(MaskRCNNSegmenter(Path("data/archive/latest.pt")))
+        return from_model(MaskRCNNSegmenter(Path("data/archive/latest.pt")), rules)
     if way == "rfdetr-432x432":
-        return from_model(RFDETRSegmenter("medium", RUNS / "medium-full/checkpoint_best_total.pth"))
+        return from_model(RFDETRSegmenter("medium", RUNS / "medium-full/checkpoint_best_total.pth"), rules)
     checkpoint = RUNS / "medium-full-792x960/checkpoint_best_total.pth"
-    return from_model(RFDETRSegmenter("medium", checkpoint, (792, 960)))
+    return from_model(RFDETRSegmenter("medium", checkpoint, (792, 960)), rules)
 
 
 def inside(cell: scene.Cell, centre: np.ndarray, half: np.ndarray) -> np.ndarray:
@@ -40,6 +44,9 @@ def inside(cell: scene.Cell, centre: np.ndarray, half: np.ndarray) -> np.ndarray
 
 
 def empty_tote(way: str, seed: int) -> dict[str, Any]:
+    rules = FIRST_RULES if way.endswith(FIRST) else Rules()
+    checks = not way.endswith(BLIND)
+    way = way.removesuffix(FIRST).removesuffix(BLIND)
     count = int(np.random.default_rng([seed, 2]).integers(ITEMS[0], ITEMS[1] + 1))
     cell = scene.build(seed, count)
     robot = Robot(cell)
@@ -47,11 +54,11 @@ def empty_tote(way: str, seed: int) -> dict[str, Any]:
     camera = Camera(cell)
     start = inside(cell, scene.TOTE, scene.TOTE_HALF)  # a few items miss the tote when it is filled
     if way == "truth":
-        planner = from_truth(camera)
+        planner = from_truth(camera, rules)
     elif way == "depth":
-        planner = from_depth
+        planner = from_depth(rules)
     else:
-        planner = trained(way)
+        planner = trained(way, rules)
     placed = inside(cell, scene.BIN, scene.BIN_HALF)
     singles = doubles = false_claims = 0
 
@@ -65,7 +72,7 @@ def empty_tote(way: str, seed: int) -> dict[str, Any]:
         doubles += new > 1
         false_claims += claimed and new == 0
 
-    agent = Agent(robot, camera, planner, seed, not way.endswith("no-checks"), judge)
+    agent = Agent(robot, camera, planner, seed, rules, checks, judge)
     report = agent.run(round(ATTEMPTS * start.sum()))
     robot.wait(1.0)
     camera.close()
@@ -113,7 +120,9 @@ def summary(runs: list[dict[str, Any]]) -> dict[str, Any]:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ways", nargs="+", choices=WAYS, default=WAYS)
+    parser.add_argument(
+        "--ways", nargs="+", choices=[way + how for way in SEEING for how in ("", FIRST, BLIND)], default=WAYS
+    )
     parser.add_argument("--first-seed", type=int, default=0)
     parser.add_argument("--totes", type=int, default=20)
     parser.add_argument("--workers", type=int, default=4)

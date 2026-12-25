@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 
 from tote_picking.cell import scene
-from tote_picking.cell.grasps import on_depth, on_outlines
+from tote_picking.cell.agent import on_item
+from tote_picking.cell.grasps import Rules, on_depth, on_outlines
 from tote_picking.cell.robot import DOWN, TRAVEL, Robot, Unreachable
 
 needs_robot = pytest.mark.skipif(not scene.ROBOT.exists(), reason="run scripts/fetch_robot.py first")
@@ -18,21 +19,46 @@ def picture_of_a_box():
 
 def test_cup_goes_to_the_middle_of_an_outline():
     points, mask = picture_of_a_box()
-    best = on_outlines(points, mask[None], np.ones(1))[0]
+    best = on_outlines(points, mask[None], np.ones(1), Rules())[0]
     np.testing.assert_allclose(best.position, [*scene.TOTE, 0.1], atol=0.005)
     np.testing.assert_allclose(best.axis, DOWN, atol=1e-6)
 
 
 def test_depth_alone_stays_on_the_box_and_off_the_floor():
     points, _ = picture_of_a_box()
-    grasps = on_depth(points)
+    grasps = on_depth(points, Rules())
     assert grasps
     assert all(g.position[2] > 0.09 for g in grasps)
 
 
 def test_no_outlines_no_grasps():
     points, mask = picture_of_a_box()
-    assert on_outlines(points, np.zeros((0, *mask.shape), bool), np.zeros(0)) == []
+    assert on_outlines(points, np.zeros((0, *mask.shape), bool), np.zeros(0), Rules()) == []
+
+
+def test_a_failed_place_counts_for_the_whole_item():
+    points, mask = picture_of_a_box()
+    grasp = on_outlines(points, mask[None], np.ones(1), Rules())[0]
+    assert on_item(grasp, np.array([scene.TOTE[0] + 0.05, scene.TOTE[1] - 0.05, 0.1]))
+    assert not on_item(grasp, np.array([scene.TOTE[0] + 0.09, scene.TOTE[1], 0.1]))
+
+
+@needs_robot
+def test_a_rolling_can_comes_to_rest():
+    seed = next(s for s in range(50) if scene.build(s, 1).items[0].kind == "can")
+    cell = scene.build(seed, 1)
+    robot = Robot(cell)
+    robot.wait(1)
+    address = cell.model.joint("item0").qposadr[0]
+    speed = cell.model.joint("item0").dofadr[0]
+    radius = cell.items[0].half_size[0]
+    cell.data.qpos[address : address + 3] = [*scene.TOTE, scene.WALL + radius + 0.005]
+    cell.data.qpos[address + 3 : address + 7] = [np.sqrt(0.5), np.sqrt(0.5), 0, 0]  # on its side
+    cell.data.qvel[speed : speed + 6] = 0
+    robot.wait(0.5)
+    cell.data.qvel[speed] = 0.05
+    robot.wait(3)
+    assert np.linalg.norm(cell.data.qvel[speed : speed + 3]) < 5e-4
 
 
 @needs_robot

@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from tote_picking.cell.camera import Camera
-from tote_picking.cell.grasps import Grasp
-from tote_picking.cell.planners import Planner
+from tote_picking.cell.grasps import Grasp, Rules
+from tote_picking.cell.planners import SAME_PLACE, Planner
 from tote_picking.cell.robot import DOWN, LINE_SPEED, TOUCH_SPEED, TRAVEL, Robot, Unreachable
 from tote_picking.cell.scene import BIN
 
@@ -35,6 +35,13 @@ class Report:
     log: list[str] = field(default_factory=list)
 
 
+def on_item(grasp: Grasp, place: np.ndarray) -> bool:
+    """Does the outline under this grasp contain the place? Without an outline nobody knows."""
+    if grasp.item is None:
+        return False
+    return bool(np.linalg.norm(grasp.item - place[:2], axis=1).min() < SAME_PLACE)
+
+
 class Agent:
     """`checks=False` skips the vacuum sensor and the memory of failed places, as a fixed programme would."""
 
@@ -44,11 +51,14 @@ class Agent:
         camera: Camera,
         planner: Planner,
         seed: int,
+        rules: Rules,
         checks: bool = True,
         after_attempt: Callable[[bool], None] | None = None,
     ):
         self.after_attempt = after_attempt
         self.robot, self.camera, self.planner, self.checks = robot, camera, planner, checks
+        self.rules = rules
+        self.trouble: list[np.ndarray] = []  # places that failed, kept until their item is picked
         self.rng = np.random.default_rng([seed, 1])
         self.failed: list[tuple[np.ndarray, float]] = []  # place and distance to keep
         self.report = Report()
@@ -59,7 +69,7 @@ class Agent:
         start = self.robot.data.time
         while report.attempts < most_attempts:
             view = self.camera.look(self.rng)
-            plan = self._first_reachable(self.planner(view))
+            plan = self._first_reachable(self._without_hopeless(self.planner(view)))
             if plan is None:
                 break
             report.attempts += 1
@@ -71,15 +81,25 @@ class Agent:
             if claimed:
                 report.claimed += 1
                 self.failed = [f for f, close in zip(self.failed, near, strict=True) if not close]
+                self.trouble = [p for p in self.trouble if not on_item(plan[0], p)]
                 misses = 0
             else:
                 self.failed.append((place, AVOID * (2 if any(near) else 1)))
+                self.trouble.append(place)
                 misses += 1
                 if self.checks and misses >= PATIENCE:
                     report.gave_up = True
                     break
         report.seconds = self.robot.data.time - start
         return report
+
+    def _without_hopeless(self, grasps: list[Grasp]) -> list[Grasp]:
+        """Tries items that failed after the others, and leaves those that failed too often for a person."""
+        if not self.checks or self.rules.chances is None:
+            return grasps
+        failures = [sum(on_item(grasp, place) for place in self.trouble) for grasp in grasps]
+        ranked = sorted(zip(failures, grasps, strict=True), key=lambda pair: pair[0] - pair[1].score)
+        return [grasp for count, grasp in ranked if count < self.rules.chances]
 
     def _first_reachable(self, grasps: list[Grasp]) -> tuple[Grasp, Path, Path] | None:
         robot = self.robot

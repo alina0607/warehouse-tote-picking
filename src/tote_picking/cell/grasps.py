@@ -8,12 +8,23 @@ from scipy.ndimage import binary_erosion, distance_transform_edt, maximum_filter
 from tote_picking.cell.scene import CUP_RADIUS, TOTE, TOTE_HALF
 
 STRIDE = 3  # looks at every third pixel
-STEEPEST = np.radians(55)
-ROUGHEST = 0.0022  # metres, root mean square distance from a plane under the cup
 LOWEST = 0.012  # metres above the bench: anything lower is the floor of the tote
 WALL_MARGIN = 0.02
 STEP = 0.008  # metres: a neighbour this much higher at the border lies on top
 PER_OUTLINE = 4  # different places to try on one item
+
+
+@dataclass(frozen=True)
+class Rules:
+    """What counts as a place to try, and what to remember when it fails."""
+
+    steepest: float = 60.0  # degrees
+    roughest: float = 0.0035  # metres, root mean square distance from a plane under the cup
+    rough_cost: float = 200.0  # lost score per metre of roughness
+    chances: int | None = 3  # failures before an item is left for a person; None remembers only places
+
+
+FIRST_RULES = Rules(steepest=55.0, roughest=0.0022, rough_cost=0.0, chances=None)
 
 
 @dataclass
@@ -22,6 +33,7 @@ class Grasp:
     axis: np.ndarray  # direction in which the cup moves
     score: float
     outline: int  # -1 without outlines
+    item: np.ndarray | None = None  # x and y of the points in the outline
 
 
 @dataclass
@@ -31,12 +43,13 @@ class Surface:
     points: np.ndarray
     axis: np.ndarray
     usable: np.ndarray
+    rough: np.ndarray
     inside: np.ndarray  # not on or beyond a wall
     height: np.ndarray
     pixel: float  # metres between two neighbours
 
 
-def surface(points: np.ndarray) -> Surface:
+def surface(points: np.ndarray, rules: Rules) -> Surface:
     points = uniform_filter(points, (STRIDE, STRIDE, 0))[::STRIDE, ::STRIDE]
     pixel = float(np.median(np.linalg.norm(np.diff(points[:, :, :2], axis=1), axis=-1)))
     window = 2 * round(CUP_RADIUS / pixel) + 1
@@ -47,13 +60,14 @@ def surface(points: np.ndarray) -> Surface:
     normal = vectors[..., 0]
     normal *= np.where(normal[..., 2:] < 0, -1, 1)
     inside = np.all(np.abs(points[..., :2] - TOTE) < TOTE_HALF[:2] - WALL_MARGIN, axis=-1)
+    rough = np.sqrt(np.maximum(values[..., 0], 0))
     usable = (
         inside
         & (points[..., 2] > LOWEST)
-        & (normal[..., 2] > np.cos(STEEPEST))
-        & (np.sqrt(np.maximum(values[..., 0], 0)) < ROUGHEST)
+        & (normal[..., 2] > np.cos(np.radians(rules.steepest)))
+        & (rough < rules.roughest)
     )
-    return Surface(mean, -normal, usable, inside, points[..., 2], pixel)
+    return Surface(mean, -normal, usable, rough, inside, points[..., 2], pixel)
 
 
 def spread_out(score: np.ndarray, pixel: float, count: int) -> list[tuple[int, int]]:
@@ -75,9 +89,9 @@ def covered(mask: np.ndarray, height: np.ndarray, inside: np.ndarray) -> float:
     return float(np.mean(beside[border] > height[border] + STEP))
 
 
-def on_outlines(points: np.ndarray, masks: np.ndarray, scores: np.ndarray) -> list[Grasp]:
+def on_outlines(points: np.ndarray, masks: np.ndarray, scores: np.ndarray, rules: Rules) -> list[Grasp]:
     """On an item that nothing lies on, near its middle, where it hangs without tilting."""
-    scene, grasps = surface(points), []
+    scene, grasps = surface(points, rules), []
     if not len(masks):
         return []
     for k, (mask, confidence) in enumerate(zip(masks[:, ::STRIDE, ::STRIDE], scores, strict=True)):
@@ -93,21 +107,29 @@ def on_outlines(points: np.ndarray, masks: np.ndarray, scores: np.ndarray) -> li
         if not ok.any():
             continue
         here = scene.points[box]
-        middle = np.median(points[::STRIDE, ::STRIDE][mask], axis=0)
+        item = points[::STRIDE, ::STRIDE][mask]
+        middle = np.median(item, axis=0)
         away = np.linalg.norm(here[..., :2] - middle[:2], axis=-1)
         tilt = 1 + scene.axis[box][..., 2]
         value = confidence + 5 * here[..., 2] - 8 * away - tilt - 2 * under
+        value = value - rules.rough_cost * scene.rough[box]
         for row, column in spread_out(np.where(ok, value, -np.inf), scene.pixel, PER_OUTLINE):
             grasps.append(
-                Grasp(here[row, column], scene.axis[box][row, column], float(value[row, column]), k)
+                Grasp(
+                    here[row, column], scene.axis[box][row, column], float(value[row, column]), k, item[:, :2]
+                )
             )
     return sorted(grasps, key=lambda g: -g.score)
 
 
-def on_depth(points: np.ndarray, count: int = 40) -> list[Grasp]:
+def on_depth(points: np.ndarray, rules: Rules, count: int = 40) -> list[Grasp]:
     """The simple way: the highest place that is flat enough, without knowing where one item ends."""
-    scene = surface(points)
-    value = np.where(scene.usable, 5 * scene.points[..., 2] - (1 + scene.axis[..., 2]), -np.inf)
+    scene = surface(points, rules)
+    value = np.where(
+        scene.usable,
+        5 * scene.points[..., 2] - (1 + scene.axis[..., 2]) - rules.rough_cost * scene.rough,
+        -np.inf,
+    )
     return [
         Grasp(scene.points[r, c], scene.axis[r, c], float(value[r, c]), -1)
         for r, c in spread_out(value, scene.pixel, count)

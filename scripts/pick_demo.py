@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw
 from tote_picking.cell import scene
 from tote_picking.cell.agent import Agent
 from tote_picking.cell.camera import Camera, View
-from tote_picking.cell.grasps import Grasp
+from tote_picking.cell.grasps import Grasp, Rules
 from tote_picking.cell.planners import OBJECT, from_model
 from tote_picking.cell.robot import Robot
 from tote_picking.perception.models import RFDETRSegmenter
@@ -39,7 +39,7 @@ class Film:
         self.frames: list[Image.Image] = []
 
     def plan(self, view: View) -> list[Grasp]:
-        grasps = from_model(self.model)(view)
+        grasps = from_model(self.model, Rules())(view)
         found = self.model(view.image, DRAWN)
         masks = found.masks[found.labels == OBJECT]
         pixels, rng = np.asarray(view.image, dtype=float).copy(), np.random.default_rng(3)
@@ -102,5 +102,5 @@ if __name__ == "__main__":
         RFDETRSegmenter("medium", args.checkpoint, *([tuple(args.resolution)] if args.resolution else [])),
     )
     robot.on_step = film.step
-    print(Agent(robot, camera, film.plan, args.seed).run(args.attempts))
+    print(Agent(robot, camera, film.plan, args.seed, Rules()).run(args.attempts))
     film.save(args.out)
