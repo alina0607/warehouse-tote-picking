@@ -17,7 +17,7 @@ CLEARANCE = 0.003  # metres above the surface where collisions are checked
 AVOID = 0.03  # metres around a place that failed, twice that if it fails again
 NEARBY = 0.08  # a successful pick changes the pile this far around
 LIFT_SPEED = 0.12  # m/s, until the item is clear of its neighbours
-PATIENCE = 6  # failures in a row before giving up
+PATIENCE = 12  # failures in a row before giving up
 PLACES = [np.array([x, y]) for x in (-0.09, 0.09) for y in (-0.17, 0.0, 0.17)]
 
 Path = list[np.ndarray]  # joint positions, one after the other
