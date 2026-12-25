@@ -5,16 +5,19 @@
 The model Amazon published for its warehouse pictures is a CNN, Mask R-CNN. This project fine-tunes a transformer,
 RF-DETR, on pictures from the same dataset and compares the two with the same scoring script:
 
-| | Amazon's CNN | Transformer, trained here |
-|---|---|---|
-| Model | Mask R-CNN (2017), ResNet-50 | RF-DETR Medium (2025) |
-| Picture size the model works on | 800x956 | **432x432, a quarter of the pixels** |
-| Time per picture, Apple M5 | 268 ms | **75 ms, 3.6 times faster** |
-| Time per picture, NVIDIA A10 | 46 ms | **35 ms, 1.3 times faster** |
-| Objects found (mAP50) | 76.5 | **78.9** |
+| | Amazon's CNN | Transformer, small pictures | Transformer, large pictures |
+|---|---|---|---|
+| Model | Mask R-CNN (2017), ResNet-50 | RF-DETR Medium (2025) | RF-DETR Medium (2025) |
+| Picture size the model works on | 800x956 | **432x432, a quarter of the pixels** | 792x960 |
+| Time per picture, Apple M5 | 230 ms | **76 ms, 3 times faster** | 248 ms |
+| Time per picture, NVIDIA A10 | 46 ms | **35 ms, 1.3 times faster** | 77 ms |
+| Objects found (mAP50) | 76.5 | 78.9 | **86.1** |
+
+**Yes: with a quarter of the pixels, the transformer is faster and still finds more.** With pictures as large as the
+CNN's, it is 9.6 points ahead, but no longer faster.
 
 mAP50 is a score from 0 to 100 for finding every object without false alarms; an outline counts when it overlaps the
-label by at least half. The transformer is also ahead on two kinds of totes it was never trained on.
+label by at least half. Both transformers are also ahead on two kinds of totes they were never trained on.
 
 ![Labels and predictions on one full tote](docs/example.png)
 
@@ -29,8 +32,8 @@ Amazon published [ARMBench](https://arxiv.org/abs/2303.16382), a set of labelled
 with a trained Mask R-CNN. This is a traditional CNN design from 2017. It works on large pictures, about 800x956
 pixels, and it gets worse as totes fill up: from 94.2 mAP50 with up to 5 objects to 68.0 with more than 25.
 
-Speed matters too. The arm cannot choose its next pick before the model has answered, and it usually has to look
-again after every pick. Newer transformer models promise good outlines from smaller pictures, which means less to compute.
+Speed matters too. The arm cannot choose its next pick before the model has answered, and it usually has to look again
+after every pick. Newer transformer models promise good outlines from smaller pictures, which means less to compute.
 
 ## Task
 
@@ -70,34 +73,39 @@ model was RF-DETR Medium, which is larger and sees the tote at 432x432 pixels in
 **4. Moved training to a rented GPU.** RF-DETR Medium trained for 2 h 32 min on an NVIDIA A10, for about $4, with a
 script that saves its progress and continues after an interruption.
 
-**5. Measured how certain the gap is.** [scripts/compare_models.py](scripts/compare_models.py) resamples the test
+**5. Trained the same model again on large pictures.** Everything else stayed the same: training pictures, epochs,
+learning rate and pictures per weight update. The difference between the two runs shows what the small pictures cost.
+
+**6. Measured how certain the gap is.** [scripts/compare_models.py](scripts/compare_models.py) resamples the test
 pictures 1,000 times and scores both models each time.
 
 ## Result
 
-**Yes, on these pictures.** RF-DETR Medium needs a quarter of the pixels, answers faster and scores higher than Amazon's
-checkpoint on all three test splits.
+Both versions of RF-DETR Medium score higher than Amazon's checkpoint on all three test splits. The small one is also
+faster.
 
 Object masks on the test splits, mAP50 / mAP75 in percent:
 
 | Model | mix-object-tote | zoomed-out-tote | same-object | Time per picture |
 |---|---|---|---|---|
-| Mask R-CNN, checkpoint published by Amazon | 76.5 / 58.4 | 32.1 / 23.3 | 10.1 / 9.1 | 268 ms |
+| Mask R-CNN, checkpoint published by Amazon | 76.5 / 58.4 | 32.1 / 23.3 | 10.1 / 9.1 | 230 ms |
 | RF-DETR Nano, pretrained on COCO only | 15.1 / 9.3 | 6.4 / 3.3 | 16.6 / 12.8 | 41 ms |
-| RF-DETR Nano, 4,000 pictures | 68.6 / 50.2 | 38.8 / 28.3 | 20.9 / 19.0 | 41 ms |
-| RF-DETR Nano, all pictures | 72.8 / 54.5 | 36.4 / 27.5 | 14.8 / 13.0 | 41 ms |
-| **RF-DETR Medium, all pictures** | **78.9 / 63.3** | **42.4 / 34.3** | **22.6 / 21.5** | 75 ms |
+| RF-DETR Nano 312x312, 4,000 pictures | 68.6 / 50.2 | 38.8 / 28.3 | 20.9 / 19.0 | 41 ms |
+| RF-DETR Nano 312x312, all pictures | 72.8 / 54.5 | 36.4 / 27.5 | 14.8 / 13.0 | 41 ms |
+| **RF-DETR Medium 432x432, all pictures** | 78.9 / 63.3 | 42.4 / 34.3 | 22.6 / 21.5 | **76 ms** |
+| **RF-DETR Medium 792x960, all pictures** | **86.1 / 74.2** | **70.5 / 59.8** | **47.0 / 45.5** | 248 ms |
 
-Fine-tuning took 5 epochs on the training split of mix-object-tote. Times are medians over 100 test pictures on an
-Apple M5.
+Fine-tuning took 5 epochs on the training split of mix-object-tote. Times are medians on an Apple M5, over 80 to 250
+random test pictures. RF-DETR always takes the same time. Mask R-CNN takes longer the more it finds: half of the
+pictures took between 167 and 319 ms.
 
-The gap between RF-DETR Medium and Amazon's checkpoint:
+The gap to Amazon's checkpoint in mAP50, with its 95% interval:
 
-| Test split | mAP50 gap | 95% interval | mAP75 gap | mAP50:95 |
-|---|---|---|---|---|
-| mix-object-tote | +2.4 | +2.1 to +2.7 | +4.9 | 59.5 against 55.2 |
-| zoomed-out-tote | +10.3 | +9.1 to +11.4 | +10.9 | 31.5 against 22.2 |
-| same-object | +12.5 | +8.3 to +16.8 | +12.3 | 19.5 against 8.2 |
+| Test split | RF-DETR Medium 432x432 | RF-DETR Medium 792x960 |
+|---|---|---|
+| mix-object-tote | +2.4 (+2.1 to +2.7) | +9.6 (+9.2 to +9.8) |
+| zoomed-out-tote | +10.3 (+9.1 to +11.4) | +38.4 (+37.1 to +39.6) |
+| same-object | +12.5 (+8.3 to +16.8) | +36.9 (+31.5 to +42.0) |
 
 The interval comes from resampling the test pictures 1,000 times. It covers the choice of pictures, not the luck of
 one training run.
@@ -106,16 +114,20 @@ one training run.
 
 ### What the scores show
 
-- **Fuller totes are harder for every model.** From 1-5 objects to more than 25, RF-DETR Medium drops from 95.8 to 69.4
-  mAP50 and Amazon's model from 94.2 to 68.0. The lead is smallest in the fullest totes.
+- **Large pictures help most where objects look small or hide each other.** With more than 25 objects, large pictures
+  raise RF-DETR Medium from 69.4 to 80.1 mAP50. Amazon's model reaches 68.0. With up to 5 objects, all three are above
+  94.
+- **Large pictures also carry over better to unfamiliar totes:** from 42.4 to 70.5 with the camera further away, and
+  from 22.6 to 47.0 with identical objects.
+- **The price is time.** Large pictures take 3.3 times longer on an Apple M5 and 2.2 times longer on an NVIDIA A10.
+  Which version fits depends on how long the arm can wait.
 - **The smallest RF-DETR is not enough.** Nano stays 3.7 points behind Amazon's model on familiar pictures.
 - **More pictures of one kind can hurt on another.** Going from 4,000 to all pictures raised Nano on mix-object-tote and
   lowered it on both transfer subsets.
-- **Identical objects are still unsolved.** With 6 to 10 of them in a picture (76 pictures), RF-DETR Medium reaches 7.2
-  mAP50. The pretrained Nano reaches 30.0.
-- **Totes in the other warehouse.** RF-DETR Medium finds them with 93.2 mAP50. Amazon's checkpoint scores 0: its tote
-  masks also cover the equipment around the tote.
-- **The speed gap depends on the hardware:** 3.6 times faster on an Apple M5, 1.3 times on an NVIDIA A10.
+- **Identical objects are still hard.** With 6 to 10 of them in a picture (76 pictures), RF-DETR Medium reaches 7.2
+  mAP50 with small and 26.4 with large pictures. Nano, only pretrained, reaches 30.0.
+- **Totes in the other warehouse.** RF-DETR Medium finds the tote itself with 93.2 mAP50 on small and 83.9 on large
+  pictures. Amazon's checkpoint scores 0: its tote masks also cover the equipment around the tote.
 
 ### Limits
 
@@ -132,7 +144,6 @@ All scores, also by number of objects per picture, are in [results/segmentation.
 
 ### Next
 
-- [ ] RF-DETR Medium with larger input pictures (792x960 instead of 432x432), in training
 - [ ] MuJoCo picking cell with an industrial arm: pick, verify, recover, place
 
 ## Setup
@@ -158,9 +169,12 @@ uv pip install -e ".[perception,sim,dev]"
 .venv/bin/python scripts/compare_models.py rfdetr-medium-full maskrcnn-amazon mix-object-tote
 ```
 
-RF-DETR Medium trained for 2 h 32 min on a rented NVIDIA A10, using up to 18.7 GB of its memory, for about $4 with
-[scripts/train_on_modal.py](scripts/train_on_modal.py). Nano trained on a 32 GB Mac (Apple M5) in 12 hours, while the
-Mac was also doing other work.
+For the large pictures, add `--resolution 792 960` to training and scoring, and train with
+`--batch 2 --accumulate 4 --warmup 800`.
+
+On a rented NVIDIA A10 with [scripts/train_on_modal.py](scripts/train_on_modal.py), RF-DETR Medium trained for 2 h 32
+min on small pictures and 7 h 9 min on large ones, for about $4 and $11. It used up to 18.7 and 20.6 GB of GPU memory.
+Nano trained on a 32 GB Mac (Apple M5) in 12 hours, while the Mac was also doing other work.
 
 ## Related work
 
@@ -174,8 +188,8 @@ Scores on the mix-object-tote test split as reported by the authors, in percent:
 | [RoboLLM](https://arxiv.org/abs/2310.10221), 2023 | BEiT-3 base | 82 | 67 |
 | [RISE](https://arxiv.org/abs/2407.01302), 2024 | Swin-L | 86.4 | 77.5 |
 
-These cannot be compared directly with the scores above, because the scoring may differ. Several of these models report
-more than RF-DETR Medium reaches here.
+These cannot be compared directly with the scores above, because the scoring may differ. RISE reports more than either
+model trained here.
 
 On the transfer subsets, the published mAP50 is 25 and 11 for Mask R-CNN, and 57 and 15 for RoboLLM
 (zoomed-out-tote, same-object).
