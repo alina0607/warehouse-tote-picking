@@ -19,14 +19,15 @@ CNN's, it is 9.6 points ahead, but no longer faster.
 mAP50 is a score from 0 to 100 for finding every object without false alarms; an outline counts when it overlaps the
 label by at least half. Both transformers are also ahead on two kinds of totes they were never trained on.
 
-**Does the robot arm pick better with it? In simulation, no.** On 100 simulated totes, the arm does about equally well
-with the small-picture transformer and with Amazon's CNN. What helps most is checking every pick and trying again
-elsewhere.
+**Does the robot arm pick better with it? In simulation, no.** On 100 simulated totes, the arm delivers 87.9% of the
+items with the small-picture transformer and 88.5% with Amazon's CNN, which is no clear difference. What helps most is
+checking every pick and trying again.
 
 ![A simulated arm empties a tote](docs/picking.gif)
 
 *The first test tote, not picked by result, at 4 times the speed. Right: what the small-picture transformer sees, and
-the place it picks. The arm delivers 13 of 14 items in 17 attempts; one falls next to the tote.*
+the place it picks. The arm delivers all 15 items in 22 attempts: 3 times the cup does not hold, 5 times the item drops,
+and once two items come up together.*
 
 ![Labels and predictions on one full tote](docs/example.png)
 
@@ -94,13 +95,19 @@ cans and bottles into a bin. For every pick it
 1. takes a picture with depth from above and outlines the objects,
 2. chooses a flat place on an item that nothing lies on,
 3. presses the cup on, switches the vacuum on and checks whether it holds, before and after lifting,
-4. places the item, or remembers the place that failed and tries another one.
+4. places the item, or remembers which item failed and tries the others first. After three failures it leaves the item
+   for a person.
 
 The models saw no simulated pictures in training.
 
-**8. Compared six ways of picking on the same 100 totes.** The first 100 test totes showed that the arm gave up too
-early, after 6 failures in a row. The limit is now 12. Because that change came from looking at test results, all six
-were tested again on 100 new totes, and only those scores are reported.
+**8. Found a mistake in the simulation, corrected it and tested again.** While looking into why picks failed, I saw cans
+and bottles still rolling after the picture was taken, so the cup came down next to them. Their rolling resistance was
+set but had no effect. The arm scores published here before came from that simulation and are replaced. The scores on
+real pictures are not affected.
+
+With the corrected simulation I also changed two rules, using development totes only: the arm now remembers failures per
+item instead of per place, and it accepts rougher and slightly steeper surfaces when nothing better is left. Seven ways
+of picking were then compared on the same 100 new totes. The 200 totes of earlier test rounds were not used again.
 
 ## Result
 
@@ -156,37 +163,49 @@ one training run.
 
 ### Picking in simulation
 
-100 totes with 1,385 items, none used during development. The arm may try 1.5 times per item.
+100 totes with 1,435 items, none used during development. The arm may try 1.5 times per item.
 
 | How the arm sees | Items delivered | Attempts that deliver one item |
 |---|---|---|
-| Exact outlines from the simulator | 83.9% (81.9 to 85.9) | 69.7% (66.8 to 73.0) |
-| **RF-DETR Medium 432x432** | 83.2% (81.3 to 85.2) | 69.2% (66.2 to 72.4) |
-| Mask R-CNN, checkpoint published by Amazon | 83.1% (81.0 to 85.3) | 68.0% (64.8 to 71.4) |
-| RF-DETR Medium 792x960 | 81.7% (79.5 to 83.9) | 65.8% (62.9 to 69.1) |
-| No model: highest flat place in the depth picture | 79.9% (76.6 to 83.0) | 61.2% (57.9 to 64.6) |
-| RF-DETR Medium 792x960, without checks | 57.3% (51.0 to 63.6) | 41.5% (36.4 to 47.3) |
+| Exact outlines from the simulator | 89.8% (88.3 to 91.3) | 80.5% (77.7 to 83.4) |
+| Mask R-CNN, checkpoint published by Amazon | 88.5% (86.7 to 90.2) | 79.1% (76.3 to 82.0) |
+| **RF-DETR Medium 432x432** | 87.9% (85.7 to 90.0) | 80.4% (77.6 to 83.3) |
+| No model: highest flat place in the depth picture | 87.7% (85.1 to 90.0) | 71.9% (68.5 to 75.2) |
+| RF-DETR Medium 792x960 | 87.6% (85.7 to 89.4) | 79.4% (76.5 to 82.2) |
+| RF-DETR Medium 432x432, earlier rules | 85.9% (83.8 to 88.0) | 71.1% (67.8 to 74.5) |
+| RF-DETR Medium 432x432, without checks | 65.8% (59.6 to 71.9) | 51.0% (44.9 to 57.6) |
 
 In brackets: 95% intervals from resampling the totes. The differences below compare the same totes.
 
-- **Checking matters most.** Without the vacuum check and the memory of failed places, the arm delivers 24.5 points
-  fewer items (18.4 to 30.4), and 58% of its attempts end with an item reported as placed that is not in the bin.
-- **Outlines help.** With RF-DETR on small pictures, 8.0 points more attempts succeed than with depth alone (5.4 to
-  10.6).
-- **The transformer does not pick better than Amazon's CNN here.** The small one is 1.2 points ahead (-1.4 to +3.9),
-  the large one 2.1 points behind (-4.7 to +0.4). Neither gap is clear.
+- **Checking matters most.** Without the vacuum check and the memory of failures, the arm delivers 22.1 points
+  fewer items (16.6 to 27.9), and 49% of its attempts end with an item reported as placed that is not in the bin.
+- **Outlines save attempts, not items.** With RF-DETR on small pictures, 8.5 points more attempts succeed than with
+  depth alone (6.1 to 10.9), and each delivered item takes about 1 second less. Given enough attempts, depth alone
+  delivers about as many items (difference 0.3, -1.5 to +2.1).
+- **The transformer does not pick better than Amazon's CNN here.** Per attempt, the small one is 1.2 points ahead (-0.5
+  to +2.9) and the large one 0.2 (-1.1 to +1.7). In items delivered, they are 0.6 and 0.9 points behind. None of these
+  gaps is clear.
 - **Better scores on pictures did not mean better picks.** The large-picture model is the best on real pictures, but
-  picks 3.4 points worse than the small one (1.1 to 5.7). In the earlier round, before the rule change, the two were
-  level (+0.7, -1.7 to +3.0), so I would not call the large one worse, only not better.
-- **Seeing is not the bottleneck.** Even with exact outlines, 30% of the attempts fail. Leaking surfaces, steeply
-  leaning bags and round cans are what I saw left behind during development. The next gain is more likely in the
-  gripper and the choice of grasp.
+  level with the small one here (-1.0 per attempt, -2.5 to +0.6). The earlier simulation showed it 3.4 points behind;
+  that gap did not hold up.
+- **Seeing is a small part of what is left.** With exact outlines, as many attempts succeed as with the small model
+  (+0.1, -1.6 to +1.8) and 1.9 points more items are delivered (0.4 to 3.5). One attempt in five still fails.
+- **What still fails.** On 40 development totes, half of the failed attempts were items dropped while lifting, mostly
+  held far from their centre of mass, and a third were leaking surfaces. Cans and bottles are no longer a problem: with
+  a tight surface, 3% of the attempts on them failed. That they looked hard before came from the mistake in the
+  simulation.
+- **The new rules help.** Compared with the earlier ones, 9.2 points more attempts succeed (6.9 to 11.5) and 2.0 points
+  more items are delivered (0.1 to 3.8).
+- **One weakness of the new rule.** In one tote, the small model drew a single outline around everything. Three failures
+  inside it made the arm leave the whole tote to a person, after 3 of 12 items. I found this in the test, so it is
+  reported and not fixed here.
 - **Faster recognition saves little time here.** An attempt takes about 8 seconds of arm movement; the small model
   saves about 0.15 seconds per picture on an Apple M5.
 
 ### Limits
 
-- **Simulation only.** The rates say nothing about a real robot. How often surfaces leak (one in eight), the weights and
+- **Simulation only.** Nothing here has run on a real robot, and the rates say nothing about one. The mistake described
+  in step 8 shows how much a simulation can mislead. How often surfaces leak (one in eight), the weights and
   the strength of the suction are my assumptions, and the items are simple shapes.
 - **Arm time without computing time.** The simulation stands still while the model works.
 - **One training run per model.** Another random seed would shift the scores.
@@ -230,8 +249,8 @@ For the large pictures, add `--resolution 792 960` to training and scoring, and 
 The picking cell needs both trained RF-DETR Medium models and Amazon's checkpoint:
 
 ```bash
-.venv/bin/python scripts/evaluate_picking.py --first-seed 2000 --totes 100 --out results/picking.json
-.venv/bin/python scripts/pick_demo.py --seed 2000 --items 14
+.venv/bin/python scripts/evaluate_picking.py --first-seed 3000 --totes 100 --out results/picking.json
+.venv/bin/python scripts/pick_demo.py --seed 3000 --items 15 --attempts 22
 ```
 
 On a rented NVIDIA A10 with [scripts/train_on_modal.py](scripts/train_on_modal.py), RF-DETR Medium trained for 2 h 32
