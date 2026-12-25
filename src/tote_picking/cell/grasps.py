@@ -21,13 +21,14 @@ class Rules:
     steepest: float = 60.0  # degrees
     roughest: float = 0.0035  # metres, root mean square distance from a plane under the cup
     rough_cost: float = 200.0  # lost score per metre of roughness
-    chances: int | None = 3  # failures before an item is left for a person; None remembers only places
+    chances: int | None = 2  # failures before an item is left for a person; None remembers only places
     longest: float = 0.3  # metres: a longer outline covers several items and is ignored
     gentle: float = 15.0  # degrees: an item that leans more is turned upright slowly
     pushes: int = 2  # tries to push over an item that stands, when nothing can be picked
 
 
-EARLIER_RULES = Rules(longest=np.inf, gentle=90.0, pushes=0)  # as published before
+EARLIER_RULES = Rules(chances=3, longest=np.inf, gentle=90.0, pushes=0)  # before the arm pushed items over
+THREE_CHANCES = Rules(chances=3)
 NO_PUSHES = Rules(pushes=0)
 
 

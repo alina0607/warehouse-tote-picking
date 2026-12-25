@@ -12,13 +12,19 @@ import numpy as np
 from tote_picking.cell import scene
 from tote_picking.cell.agent import Agent
 from tote_picking.cell.camera import Camera
-from tote_picking.cell.grasps import EARLIER_RULES, NO_PUSHES, Rules
+from tote_picking.cell.grasps import EARLIER_RULES, NO_PUSHES, THREE_CHANCES, Rules
 from tote_picking.cell.planners import Planner, from_depth, from_model, from_truth
 from tote_picking.cell.robot import Robot
 
 RUNS = Path("runs")
 BLIND = "-no-checks"  # added to a way: ignore the vacuum sensor and what failed before
-RULES = {"": Rules(), "-earlier-rules": EARLIER_RULES, "-no-pushes": NO_PUSHES, BLIND: Rules()}
+RULES = {
+    "": Rules(),
+    "-three-chances": THREE_CHANCES,
+    "-no-pushes": NO_PUSHES,
+    "-earlier-rules": EARLIER_RULES,
+    BLIND: Rules(),
+}
 SEEING = ("truth", "rfdetr-432x432", "rfdetr-792x960", "maskrcnn-amazon", "depth")
 WAYS = (*SEEING, *("rfdetr-432x432" + how for how in RULES if how))
 ITEMS = (8, 20)  # fewest and most items in a tote
