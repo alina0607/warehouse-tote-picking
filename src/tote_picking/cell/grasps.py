@@ -1,0 +1,103 @@
+"""Where to put the suction cup, from outlines and depth. Everything here works on what the camera saw."""
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.ndimage import distance_transform_edt, uniform_filter
+
+from tote_picking.cell.scene import CUP_RADIUS, TOTE, TOTE_HALF
+
+STRIDE = 3  # looks at every third pixel
+STEEPEST = np.radians(55)
+ROUGHEST = 0.0022  # metres, root mean square distance from a plane under the cup
+LOWEST = 0.012  # metres above the bench: anything lower is the floor of the tote
+WALL_MARGIN = 0.02
+PER_OUTLINE = 4  # different places to try on one item
+
+
+@dataclass
+class Grasp:
+    position: np.ndarray
+    axis: np.ndarray  # direction in which the cup moves
+    score: float
+    outline: int  # -1 without outlines
+
+
+@dataclass
+class Surface:
+    """The scene seen through a window as large as the cup."""
+
+    points: np.ndarray
+    axis: np.ndarray
+    usable: np.ndarray
+    pixel: float  # metres between two neighbours
+
+
+def surface(points: np.ndarray) -> Surface:
+    points = uniform_filter(points, (STRIDE, STRIDE, 0))[::STRIDE, ::STRIDE]
+    pixel = float(np.median(np.linalg.norm(np.diff(points[:, :, :2], axis=1), axis=-1)))
+    window = 2 * round(CUP_RADIUS / pixel) + 1
+    mean = uniform_filter(points, (window, window, 0))
+    offset = points[..., None, :] * points[..., :, None]
+    spread = uniform_filter(offset, (window, window, 0, 0)) - mean[..., None, :] * mean[..., :, None]
+    values, vectors = np.linalg.eigh(spread)
+    normal = vectors[..., 0]
+    normal *= np.where(normal[..., 2:] < 0, -1, 1)
+    inside = np.all(np.abs(points[..., :2] - TOTE) < TOTE_HALF[:2] - WALL_MARGIN, axis=-1)
+    usable = (
+        inside
+        & (points[..., 2] > LOWEST)
+        & (normal[..., 2] > np.cos(STEEPEST))
+        & (np.sqrt(np.maximum(values[..., 0], 0)) < ROUGHEST)
+    )
+    return Surface(mean, -normal, usable, pixel)
+
+
+def spread_out(score: np.ndarray, pixel: float, count: int) -> list[tuple[int, int]]:
+    """The best places, at least one cup apart."""
+    score, places = score.copy(), []
+    apart = 2 * CUP_RADIUS / pixel
+    rows, columns = np.indices(score.shape)
+    while len(places) < count and score.max() > -np.inf:
+        row, column = np.unravel_index(score.argmax(), score.shape)
+        places.append((int(row), int(column)))
+        score[np.hypot(rows - row, columns - column) < apart] = -np.inf
+    return places
+
+
+def on_outlines(points: np.ndarray, masks: np.ndarray, scores: np.ndarray) -> list[Grasp]:
+    """Near the middle of an item, where it hangs without tilting, and on top of the pile."""
+    scene, grasps = surface(points), []
+    if not len(masks):
+        return []
+    for k, (mask, confidence) in enumerate(zip(masks[:, ::STRIDE, ::STRIDE], scores, strict=True)):
+        rows, columns = np.nonzero(mask)
+        if not len(rows):
+            continue
+        # A border, because the edge of the picture is not the edge of the item.
+        box = np.s_[max(rows.min() - 1, 0) : rows.max() + 2, max(columns.min() - 1, 0) : columns.max() + 2]
+        inner = np.pad(mask[box], 1)
+        margin = distance_transform_edt(inner)[1:-1, 1:-1] * scene.pixel
+        ok = scene.usable[box] & (margin > CUP_RADIUS)
+        if not ok.any():
+            continue
+        here = scene.points[box]
+        middle = np.median(points[::STRIDE, ::STRIDE][mask], axis=0)
+        away = np.linalg.norm(here[..., :2] - middle[:2], axis=-1)
+        tilt = 1 + scene.axis[box][..., 2]
+        value = confidence + 5 * here[..., 2] - 8 * away - tilt
+        for row, column in spread_out(np.where(ok, value, -np.inf), scene.pixel, PER_OUTLINE):
+            grasps.append(
+                Grasp(here[row, column], scene.axis[box][row, column], float(value[row, column]), k)
+            )
+    return sorted(grasps, key=lambda g: -g.score)
+
+
+def on_depth(points: np.ndarray, count: int = 40) -> list[Grasp]:
+    """The simple way: the highest place that is flat enough, without knowing where one item ends."""
+    scene = surface(points)
+    value = np.where(scene.usable, 5 * scene.points[..., 2] - (1 + scene.axis[..., 2]), -np.inf)
+    return [
+        Grasp(scene.points[r, c], scene.axis[r, c], float(value[r, c]), -1)
+        for r, c in spread_out(value, scene.pixel, count)
+    ]
